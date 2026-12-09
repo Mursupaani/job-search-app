@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { Client } from "pg";
-import { hashPassword, verifyAccountPassword } from "./account-password.ts";
+import { hashPassword, verifyAccountPassword } from "../src/account-password.ts";
 
 test("verify a fictional account password using PostgreSQL", async (t) => {
   const client = new Client({ connectionTimeoutMillis: 5000 });
