@@ -714,6 +714,27 @@ The later [Google Drive backup and restore procedure](docs/deferred-integrations
   migrations. Use the job-posting workflow to trace the path from a browser
   request through API validation and ownership checks to a database write.
 
+#### Repository layout
+
+Use the following project convention for each service: keep application code
+in `src/`, tests in `tests/`, and package files and the Dockerfile at the
+service root. The current server layout is:
+
+```text
+server/
+├── src/
+│   └── account-password.ts
+├── tests/
+│   └── account-password.test.ts
+├── package.json
+├── package-lock.json
+└── Dockerfile
+```
+
+Keep database migrations and database-level tests in `db/`, supporting
+documentation in `docs/`, and CI workflows in `.github/workflows/`. Create
+new service directories when their implementation is needed.
+
 ### GitHub issues, review, and delivery
 
 - Work on one active GitHub issue at a time. Codex creates the issues and uses
