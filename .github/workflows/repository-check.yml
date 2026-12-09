@@ -16,6 +16,15 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+      - name: Audit server dependencies
+        run: |
+          docker run --rm \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/server,target=/app,readonly" \
+            --workdir /app \
+            node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 \
+            npm audit --package-lock-only
       - run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py' -v
       - name: Test saving job postings in PostgreSQL
         run: bash db/test-postgresql.sh
+      - name: Test verifying an account password in PostgreSQL
+        run: bash db/test-postgresql.sh --verify-password
