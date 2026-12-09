@@ -4,5 +4,6 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 
-COPY account-password.ts account-password.test.ts ./
-CMD ["node", "--test", "account-password.test.ts"]
+COPY src/ ./src/
+COPY tests/ ./tests/
+CMD ["node", "--test", "tests/account-password.test.ts"]
