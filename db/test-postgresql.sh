@@ -29,6 +29,7 @@ run_sql() {
 run_sql < db/migrations/001_accounts_and_job_postings.sql
 if [[ "${1:-}" == --verify-password ]]; then
     run_sql < db/migrations/002_account_passwords.sql
+    run_sql < db/migrations/003_account_sign_in_email.sql
     test_image=$(docker build --quiet server)
     # Share PostgreSQL's loopback interface without publishing a database port.
     docker run --rm --network "container:$container" \
