@@ -57,6 +57,15 @@ letters or digits. For example, `fictional-greenhouse-2` is valid. The
 username format. Existing accounts keep their IDs and can have both fields
 empty until they receive credentials.
 
+The [third migration](../db/migrations/003_account_sign_in_email.sql) adds
+`sign_in_email` as nullable text. Existing accounts can still use their
+usernames. PostgreSQL keeps the original address spelling and indexes its
+`casefold` value for uniqueness and lookup. Case folding gives different
+capitalizations the same comparison value. Both operations use PostgreSQL's
+`pg_unicode_fast` collation for Unicode case folding in UTF-8. An identifier
+containing `@` uses the email lookup. Provisioning will collect and validate
+the address.
+
 Run this from the repository root with Docker running.
 
 ```sh
@@ -65,9 +74,11 @@ bash db/test-postgresql.sh --verify-password
 
 The test uses a fresh PostgreSQL 19.0 database, the pinned Node.js 26.13.1
 runtime, and the `pg` driver. It generates a disposable fictional password and
-stores its Argon2id hash. The verifier looks up the account using a
-parameterized SQL query and returns the account ID only for the correct
-password. A wrong password and an unknown username both return `null`.
+stores its Argon2id hash. The verifier looks up the username or email with a
+parameterized SQL query and returns the same account ID for either identifier
+with the correct password. A wrong password and an unknown identifier both
+return `null`. The test also checks that PostgreSQL rejects a second email
+that differs only in capitalization.
 
 In GitHub, open **Repository smoke check** and expand **Test verifying an
 account password in PostgreSQL**. See the [Node.js Argon2 API](https://nodejs.org/api/crypto.html#cryptoargon2algorithm-parameters-callback)

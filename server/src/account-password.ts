@@ -29,7 +29,7 @@ async function matchesPassword(password: string, storedHash: string): Promise<bo
     salt.length === saltLength && storedKey.length === hashOptions.tagLength &&
     encodeHashPart(salt) === encodedSalt && encodeHashPart(storedKey) === encodedKey;
 
-  // Do the same costly hashing work when the username has no usable hash.
+  // Do the same costly hashing work when the identifier has no usable hash.
   const key = await derivePasswordKey(password, validHash ? salt : Buffer.alloc(saltLength));
   const matches = timingSafeEqual(key, validHash ? storedKey : Buffer.alloc(hashOptions.tagLength));
   return validHash && matches;
@@ -37,13 +37,14 @@ async function matchesPassword(password: string, storedHash: string): Promise<bo
 
 export async function verifyAccountPassword(
   client: Client,
-  username: string,
+  identifier: string,
   password: string,
 ): Promise<number | null> {
-  const { rows } = await client.query<{ id: number; password_hash: string }>(
-    "SELECT id, password_hash FROM accounts WHERE username = $1",
-    [username],
-  );
+  const query = identifier.includes("@")
+    ? `SELECT id, password_hash FROM accounts
+       WHERE casefold(sign_in_email) = casefold($1 COLLATE pg_unicode_fast)`
+    : "SELECT id, password_hash FROM accounts WHERE username = $1";
+  const { rows } = await client.query<{ id: number; password_hash: string | null }>(query, [identifier]);
   const account = rows[0];
   const matches = await matchesPassword(password, account?.password_hash ?? "");
   return matches ? account.id : null;

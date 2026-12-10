@@ -18,16 +18,44 @@ test("verify a fictional account password using PostgreSQL", async (t) => {
     [username, passwordHash],
   );
 
-  await t.test("the correct password returns the account ID", async () => {
+  await t.test("a username and password work before an email is set", async () => {
     assert.equal(await verifyAccountPassword(client, username, password), account.id);
   });
 
-  await t.test("a wrong password returns no account ID", async () => {
-    assert.equal(await verifyAccountPassword(client, username, `${password}-wrong`), null);
+  const email = "Fictional.Greenhouse@Example.com";
+  await client.query("UPDATE accounts SET sign_in_email = $1 WHERE id = $2", [email, account.id]);
+
+  await t.test("the username and either email capitalization resolve to the same account", async () => {
+    for (const identifier of [username, email, "fictional.greenhouse@example.COM"]) {
+      assert.equal(await verifyAccountPassword(client, identifier, password), account.id);
+    }
+    const { rows: [stored] } = await client.query<{ sign_in_email: string }>(
+      "SELECT sign_in_email FROM accounts WHERE id = $1",
+      [account.id],
+    );
+    assert.equal(stored.sign_in_email, email);
   });
 
-  await t.test("an unknown username returns no account ID", async () => {
-    assert.equal(await verifyAccountPassword(client, "fictional-unknown", password), null);
+  await t.test("PostgreSQL rejects a second account with a case-only email difference", async () => {
+    await assert.rejects(
+      client.query(
+        "INSERT INTO accounts (username, password_hash, sign_in_email) VALUES ($1, $2, $3)",
+        ["fictional-greenhouse-3", passwordHash, email.toLowerCase()],
+      ),
+      { code: "23505", constraint: "accounts_sign_in_email_casefold_idx" },
+    );
+  });
+
+  await t.test("a wrong password returns no account ID", async () => {
+    for (const identifier of [username, email]) {
+      assert.equal(await verifyAccountPassword(client, identifier, `${password}-wrong`), null);
+    }
+  });
+
+  await t.test("an unknown username or email returns no account ID", async () => {
+    for (const identifier of ["fictional-unknown", "fictional-unknown@example.com"]) {
+      assert.equal(await verifyAccountPassword(client, identifier, password), null);
+    }
   });
 
   await t.test("PostgreSQL accepts usernames at both length limits", async () => {
