@@ -73,6 +73,13 @@ If progress requires the user's help, report the specific blocker.
 
 ## Code Review Rules
 
+### Propose full codebase reviews at key checkpoints
+
+- Propose the first full codebase review once the user can sign in, save a
+  posting, and reopen it in the browser. See the [posting checkpoint](HARNESS.md#first-development-issues).
+- Propose another full codebase review before the first deployment that will
+  handle real CVs or other personal data.
+
 ### Check every change for personal information and secrets
 
 - On every review, check the changed files and filenames for sensitive data.
