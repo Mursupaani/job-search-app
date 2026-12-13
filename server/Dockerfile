@@ -15,7 +15,7 @@ USER node
 CMD ["sh", "./start-local-https.sh"]
 
 FROM local-https AS auth-check-tests
-COPY tests/auth-check.test.ts ./tests/
+COPY tests/auth-check.test.ts tests/fictional-account.ts ./tests/
 
 FROM server-base AS password-tests
 COPY tests/ ./tests/

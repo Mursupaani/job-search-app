@@ -46,3 +46,9 @@ jobs:
             --output /dev/null --write-out '%{http_code}' --request POST \
             https://127.0.0.1:3000/auth/check)
           test "$auth_status" = 404
+          for asset in check-form check-form.js; do
+            asset_status=$(curl --silent --show-error --cacert "$cert_dir/cert.pem" \
+              --output /dev/null --write-out '%{http_code}' \
+              "https://127.0.0.1:3000/auth/$asset")
+            test "$asset_status" = 404
+          done

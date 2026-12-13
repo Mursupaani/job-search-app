@@ -15,8 +15,28 @@ const tlsOptions = {
   key: readFileSync(HTTPS_KEY_FILE),
 };
 
+const browserExercise = new Map([
+  ["/auth/check-form", { file: "auth-check-form.html", type: "text/html" }],
+  ["/auth/check-form.js", { file: "auth-check-form.js", type: "text/javascript" }],
+]);
+
 const server = createServer(tlsOptions, (request, response) => {
   const path = request.url?.split("?", 1)[0];
+  const asset = browserExercise.get(path ?? "");
+  if (asset && process.env.LOCAL_AUTH_CHECK === "1") {
+    if (request.method !== "GET") {
+      response.writeHead(405, { Allow: "GET" }).end();
+      return;
+    }
+    response.writeHead(200, {
+      "Cache-Control": "no-store",
+      "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'",
+      "Content-Type": `${asset.type}; charset=utf-8`,
+      "X-Content-Type-Options": "nosniff",
+    });
+    response.end(readFileSync(new URL(asset.file, import.meta.url)));
+    return;
+  }
   if (path === "/auth/check" && process.env.LOCAL_AUTH_CHECK === "1") {
     void checkCredentials(request, response);
     return;
