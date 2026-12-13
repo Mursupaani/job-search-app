@@ -1,0 +1,19 @@
+services:
+  server:
+    init: true
+    build:
+      context: ./server
+      target: local-https
+    environment:
+      HTTPS_HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          NODE_EXTRA_CA_CERTS=/tmp/job-search-tls/cert.pem node -e
+          'fetch("https://127.0.0.1:3000/health").then(response => { if (!response.ok) process.exit(1); })'
+      interval: 2s
+      timeout: 3s
+      retries: 5

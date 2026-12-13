@@ -28,3 +28,15 @@ jobs:
         run: bash db/test-postgresql.sh
       - name: Test verifying an account password in PostgreSQL
         run: bash db/test-postgresql.sh --verify-password
+      - name: Test the local HTTPS container
+        run: |
+          cert_dir=$(mktemp -d)
+          trap 'docker compose down; rm -rf "$cert_dir"' EXIT
+          if ! docker compose up --build --wait --wait-timeout 60; then
+            docker compose logs server
+            exit 1
+          fi
+          docker compose cp server:/tmp/job-search-tls/cert.pem "$cert_dir/cert.pem"
+          body=$(curl --fail --silent --show-error --cacert "$cert_dir/cert.pem" \
+            https://127.0.0.1:3000/health)
+          test "$body" = '{"status":"ok"}'

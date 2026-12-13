@@ -1,9 +1,20 @@
-import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:https";
 
-const host = "127.0.0.1";
+const host = process.env.HTTPS_HOST ?? "127.0.0.1";
 const port = 3000;
 
-const server = createServer((request, response) => {
+const { HTTPS_CERT_FILE, HTTPS_KEY_FILE } = process.env;
+if (!HTTPS_CERT_FILE || !HTTPS_KEY_FILE) {
+  throw new Error("Set HTTPS_CERT_FILE and HTTPS_KEY_FILE before starting the server.");
+}
+
+const tlsOptions = {
+  cert: readFileSync(HTTPS_CERT_FILE),
+  key: readFileSync(HTTPS_KEY_FILE),
+};
+
+const server = createServer(tlsOptions, (request, response) => {
   const path = request.url?.split("?", 1)[0];
   if (path !== "/health") {
     response.statusCode = 404;
@@ -24,5 +35,5 @@ const server = createServer((request, response) => {
 });
 
 server.listen(port, host, () => {
-  console.log(`Listening at http://${host}:${port}`);
+  console.log(`Listening at https://${host}:${port}`);
 });
