@@ -28,6 +28,8 @@ jobs:
         run: bash db/test-postgresql.sh
       - name: Test verifying an account password in PostgreSQL
         run: bash db/test-postgresql.sh --verify-password
+      - name: Test checking fictional credentials over HTTPS
+        run: bash db/test-postgresql.sh --auth-check
       - name: Test the local HTTPS container
         run: |
           cert_dir=$(mktemp -d)
@@ -40,3 +42,7 @@ jobs:
           body=$(curl --fail --silent --show-error --cacert "$cert_dir/cert.pem" \
             https://127.0.0.1:3000/health)
           test "$body" = '{"status":"ok"}'
+          auth_status=$(curl --silent --show-error --cacert "$cert_dir/cert.pem" \
+            --output /dev/null --write-out '%{http_code}' --request POST \
+            https://127.0.0.1:3000/auth/check)
+          test "$auth_status" = 404

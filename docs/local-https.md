@@ -22,3 +22,19 @@ curl -i --cacert "$job_search_tls_dir/cert.pem" -X POST https://127.0.0.1:3000/h
 
 Expect 200 with `{"status":"ok"}`, 404, and 405 with `Allow: GET`, respectively.
 Run `docker compose down` when you finish to remove the container and its key.
+
+## Check fictional credentials
+
+From the repository root, run `bash db/test-postgresql.sh --auth-check`. This
+starts a disposable PostgreSQL database and the same HTTPS server in an isolated
+container network with no published ports. The script enables `POST /auth/check`
+for that server and removes both containers afterward.
+
+The Node test client uses `NODE_EXTRA_CA_CERTS` to trust the public certificate
+generated for that run and verifies the server at `127.0.0.1`. The test generates
+a fictional password and submits it in a JSON body. Expect both the username
+and case-varied email to verify, the same false result for a wrong password and
+an unknown identifier, and rejection of malformed or oversized bodies.
+
+The endpoint returns `200` with `{"verified":true}` or `{"verified":false}` for
+a completed credential check. A successful response is a one-request result.
