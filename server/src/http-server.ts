@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:https";
+import { checkCredentials } from "./auth-check.ts";
 
 const host = process.env.HTTPS_HOST ?? "127.0.0.1";
 const port = 3000;
@@ -16,6 +17,11 @@ const tlsOptions = {
 
 const server = createServer(tlsOptions, (request, response) => {
   const path = request.url?.split("?", 1)[0];
+  if (path === "/auth/check" && process.env.LOCAL_AUTH_CHECK === "1") {
+    void checkCredentials(request, response);
+    return;
+  }
+
   if (path !== "/health") {
     response.statusCode = 404;
     response.end();
