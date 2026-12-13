@@ -33,6 +33,13 @@ sources such as standards bodies, official documentation, and security
 guidance. Explain what applies to this project and cite the sources that
 inform the proposed approach.
 
+## Project skills
+
+Suggest `$tdd` when an issue has a concrete behavior we can verify with a
+failing test. Suggest `$diagnosing-bugs` when a failure is hard to reproduce or
+a performance regression needs a baseline. Briefly explain what the skill
+would help verify. Use it when the user opts in.
+
 ## Dependency versions
 
 Before adding or changing a dependency pin, check where the project already
