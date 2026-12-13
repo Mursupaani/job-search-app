@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:https";
 
-const host = "127.0.0.1";
+const host = process.env.HTTPS_HOST ?? "127.0.0.1";
 const port = 3000;
 
 const { HTTPS_CERT_FILE, HTTPS_KEY_FILE } = process.env;
