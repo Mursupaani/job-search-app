@@ -5,7 +5,7 @@ container=$(docker run --detach --rm --network none \
     --env POSTGRES_HOST_AUTH_METHOD=trust \
     --env POSTGRES_DB=job_search_test \
     postgres:19.0@sha256:bb6e70add742cd868fb62cb3b2f67d1dd2bdd2b65a521e778420748753687c60)
-server_container=
+server_container=""
 cleanup() {
     if [[ -n "$server_container" ]]; then
         docker stop "$server_container" >/dev/null 2>&1 || true
