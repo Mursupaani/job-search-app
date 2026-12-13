@@ -2,12 +2,14 @@
 
 From the repository root, use the project's Node.js version (see the
 [server Dockerfile](../server/Dockerfile)). Generate a disposable certificate
-and key with OpenSSL. The certificate identifies the server at the loopback
-address. The temporary directory keeps both files outside the repository.
+and key with the macOS `openssl` command or OpenSSL. The `-nodes` flag works
+with macOS's bundled LibreSSL and is also accepted by OpenSSL. The certificate
+identifies the server at the loopback address. The temporary directory keeps
+both files outside the repository.
 
 ```sh
 job_search_tls_dir=$(mktemp -d)
-openssl req -x509 -newkey rsa:2048 -noenc -days 1 \
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
   -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' \
   -keyout "$job_search_tls_dir/key.pem" -out "$job_search_tls_dir/cert.pem"
 HTTPS_CERT_FILE="$job_search_tls_dir/cert.pem" \
