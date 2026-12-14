@@ -1,0 +1,33 @@
+import { readFileSync } from "node:fs";
+import { checkCredentials } from "./auth-check.ts";
+import { handleHealth, startHttpsServer } from "./http-server.ts";
+
+const browserExercise = new Map([
+  ["/auth/check-form", { file: "auth-check-form.html", type: "text/html" }],
+  ["/auth/check-form.js", { file: "auth-check-form.js", type: "text/javascript" }],
+]);
+
+startHttpsServer((request, response) => {
+  const path = request.url?.split("?", 1)[0];
+  const asset = browserExercise.get(path ?? "");
+  if (asset) {
+    if (request.method !== "GET") {
+      response.writeHead(405, { Allow: "GET" }).end();
+      return;
+    }
+    response.writeHead(200, {
+      "Cache-Control": "no-store",
+      "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'",
+      "Content-Type": `${asset.type}; charset=utf-8`,
+      "X-Content-Type-Options": "nosniff",
+    });
+    response.end(readFileSync(new URL(asset.file, import.meta.url)));
+    return;
+  }
+  if (path === "/auth/check") {
+    void checkCredentials(request, response);
+    return;
+  }
+
+  handleHealth(request, response);
+});

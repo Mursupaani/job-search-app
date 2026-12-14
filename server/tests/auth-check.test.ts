@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
 import { test } from "node:test";
-import { Client } from "pg";
-import { hashPassword } from "../src/account-password.ts";
+import { createFictionalAccount } from "./fictional-account.ts";
 
 async function postCredentials(body: string) {
   return fetch("https://127.0.0.1:3000/auth/check", {
@@ -13,21 +11,28 @@ async function postCredentials(body: string) {
   });
 }
 
-test("checks fictional account credentials over HTTPS", async (t) => {
-  const client = new Client({ connectionTimeoutMillis: 5000 });
-  t.after(() => client.end());
-  await client.connect();
+test("serves the browser credential-check form in the local exercise", async () => {
+  const response = await fetch("https://127.0.0.1:3000/auth/check-form", {
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/);
+  assert.match(await response.text(), /<input[^>]+type="password"/);
+});
 
-  const username = "fictional-pilot";
-  const email = "Fictional.Pilot@Example.test";
-  const password = randomBytes(24).toString("base64url");
-  await client.query(
-    "INSERT INTO accounts (username, sign_in_email, password_hash) VALUES ($1, $2, $3)",
-    [username, email, await hashPassword(password)],
-  );
+test("serves the browser script in the local exercise", async () => {
+  const response = await fetch("https://127.0.0.1:3000/auth/check-form.js", {
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type") ?? "", /^text\/javascript\b/);
+});
+
+test("checks fictional account credentials over HTTPS", async (t) => {
+  const { username, email, password } = await createFictionalAccount();
 
   await t.test("the username and differently capitalized email both verify", async () => {
-    for (const identifier of [username, "fictional.pilot@example.test"]) {
+    for (const identifier of [username, email.toLowerCase()]) {
       const response = await postCredentials(JSON.stringify({ identifier, password }));
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), { verified: true });

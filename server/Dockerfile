@@ -4,19 +4,22 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 
-COPY src/ ./src/
-
 FROM server-base AS local-https
 RUN apt-get update \
     && apt-get install -y --no-install-recommends openssl \
     && rm -rf /var/lib/apt/lists/*
 COPY start-local-https.sh ./
+COPY src/http-server.ts ./src/
 USER node
 CMD ["sh", "./start-local-https.sh"]
 
 FROM local-https AS auth-check-tests
-COPY tests/auth-check.test.ts ./tests/
+COPY src/account-password.ts src/auth-check.ts src/local-auth-server.ts ./src/
+COPY src/auth-check-form.html src/auth-check-form.js ./src/
+COPY tests/auth-check.test.ts tests/fictional-account.ts ./tests/
+CMD ["sh", "./start-local-https.sh", "src/local-auth-server.ts"]
 
 FROM server-base AS password-tests
-COPY tests/ ./tests/
+COPY src/account-password.ts ./src/
+COPY tests/account-password.test.ts ./tests/
 CMD ["node", "--test", "tests/account-password.test.ts"]

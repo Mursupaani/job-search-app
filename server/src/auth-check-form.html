@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Check fictional credentials</title>
+  <script src="/auth/check-form.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Check fictional credentials</h1>
+    <form method="post">
+      <p><label>Username or email <input name="identifier" autocomplete="username" required></label></p>
+      <p><label>Password <input name="password" type="password" autocomplete="current-password" required></label></p>
+      <button disabled>Check credentials</button>
+    </form>
+    <p role="status"></p>
+  </main>
+</body>
+</html>

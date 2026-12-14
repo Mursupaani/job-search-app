@@ -27,8 +27,9 @@ Run `docker compose down` when you finish to remove the container and its key.
 
 From the repository root, run `bash db/test-postgresql.sh --auth-check`. This
 starts a disposable PostgreSQL database and the same HTTPS server in an isolated
-container network with no published ports. The script enables `POST /auth/check`
-for that server and removes both containers afterward.
+container network with no published ports. The script starts the exercise
+entry point, which serves `POST /auth/check`, and removes both containers
+afterward. The default Compose image contains only the health server.
 
 The Node test client uses `NODE_EXTRA_CA_CERTS` to trust the public certificate
 generated for that run and verifies the server at `127.0.0.1`. The test generates
@@ -38,3 +39,32 @@ an unknown identifier, and rejection of malformed or oversized bodies.
 
 The endpoint returns `200` with `{"verified":true}` or `{"verified":false}` for
 a completed credential check. A successful response is a one-request result.
+
+## Try the credential-check form in a browser
+
+Run this from the repository root with Docker running. Stop the default
+Compose server first if it already occupies port 3000.
+
+```sh
+bash db/test-postgresql.sh --browser-auth-check
+```
+
+The script prints the public certificate path and a disposable account. Leave
+the terminal running. The app binds to host loopback and PostgreSQL listens
+on the containers' shared loopback.
+
+Trust the exact public certificate printed by the script for HTTPS. If your
+browser supports importing this certificate into its own trust store, use
+that. Otherwise, use the operating system trust store your browser reads.
+On macOS, one option is to set SSL trust for this certificate in your login
+keychain. See [Apple's certificate trust guide](https://support.apple.com/guide/keychain-access/kyca11871/mac).
+
+Open `https://127.0.0.1:3000/auth/check-form` in your browser. If it displays a
+certificate warning, stop before entering credentials. With a trusted
+connection, try the fictional username and a lowercased email with the
+printed password. Both should show **Credentials verified.** A wrong
+password and an unknown username should show the same error.
+
+Remove the exercise certificate from the trust store you used when finished.
+Press Enter in the exercise terminal to remove the containers and temporary
+certificate file.

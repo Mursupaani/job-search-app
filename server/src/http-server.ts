@@ -1,27 +1,9 @@
 import { readFileSync } from "node:fs";
+import type { RequestListener } from "node:http";
 import { createServer } from "node:https";
-import { checkCredentials } from "./auth-check.ts";
 
-const host = process.env.HTTPS_HOST ?? "127.0.0.1";
-const port = 3000;
-
-const { HTTPS_CERT_FILE, HTTPS_KEY_FILE } = process.env;
-if (!HTTPS_CERT_FILE || !HTTPS_KEY_FILE) {
-  throw new Error("Set HTTPS_CERT_FILE and HTTPS_KEY_FILE before starting the server.");
-}
-
-const tlsOptions = {
-  cert: readFileSync(HTTPS_CERT_FILE),
-  key: readFileSync(HTTPS_KEY_FILE),
-};
-
-const server = createServer(tlsOptions, (request, response) => {
+export const handleHealth: RequestListener = (request, response) => {
   const path = request.url?.split("?", 1)[0];
-  if (path === "/auth/check" && process.env.LOCAL_AUTH_CHECK === "1") {
-    void checkCredentials(request, response);
-    return;
-  }
-
   if (path !== "/health") {
     response.statusCode = 404;
     response.end();
@@ -38,8 +20,26 @@ const server = createServer(tlsOptions, (request, response) => {
   response.statusCode = 200;
   response.setHeader("Content-Type", "application/json");
   response.end(JSON.stringify({ status: "ok" }));
-});
+};
 
-server.listen(port, host, () => {
-  console.log(`Listening at https://${host}:${port}`);
-});
+export function startHttpsServer(handleRequest: RequestListener): void {
+  const host = process.env.HTTPS_HOST ?? "127.0.0.1";
+  const port = 3000;
+  const { HTTPS_CERT_FILE, HTTPS_KEY_FILE } = process.env;
+  if (!HTTPS_CERT_FILE || !HTTPS_KEY_FILE) {
+    throw new Error("Set HTTPS_CERT_FILE and HTTPS_KEY_FILE before starting the server.");
+  }
+
+  const server = createServer({
+    cert: readFileSync(HTTPS_CERT_FILE),
+    key: readFileSync(HTTPS_KEY_FILE),
+  }, handleRequest);
+
+  server.listen(port, host, () => {
+    console.log(`Listening at https://${host}:${port}`);
+  });
+}
+
+if (import.meta.main) {
+  startHttpsServer(handleHealth);
+}
