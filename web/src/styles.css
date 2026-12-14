@@ -24,6 +24,10 @@ body {
   border-radius: 8px;
 }
 
+.app-shell-wide {
+  max-width: 60rem;
+}
+
 .app-shell h1 {
   margin: 0 0 1.25rem;
   font-size: 1.5rem;
@@ -44,7 +48,8 @@ body {
   font-size: 0.95rem;
 }
 
-.field input {
+.field input,
+.field textarea {
   width: 100%;
   padding: 0.55rem 0.7rem;
   font: inherit;
@@ -52,7 +57,13 @@ body {
   border-radius: 6px;
 }
 
-.field input:focus {
+.field textarea {
+  min-height: 9rem;
+  resize: vertical;
+}
+
+.field input:focus,
+.field textarea:focus {
   outline: 2px solid #0969da;
   outline-offset: 1px;
 }
@@ -97,5 +108,142 @@ body {
 .status-message {
   min-height: 1.5rem;
   margin: 0;
+  color: #424a53;
+}
+
+.status-error {
+  color: #cf222e;
+}
+
+.workspace {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.workspace-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid #d0d7de;
+}
+
+.workspace-header h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.posting-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.form-actions {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.workspace-grid {
+  display: grid;
+  gap: 1.5rem;
+  border-top: 1px solid #d0d7de;
+  padding-top: 1.5rem;
+}
+
+@media (min-width: 48rem) {
+  .workspace-grid {
+    grid-template-columns: minmax(15rem, 1fr) minmax(0, 1.5fr);
+    align-items: start;
+  }
+}
+
+.posting-list-panel h3,
+.posting-detail-panel h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+
+.posting-list {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.posting-item {
+  width: 100%;
+  text-align: left;
+  padding: 0.75rem;
+  font: inherit;
+  color: #17202a;
+  background-color: #f6f8fa;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  cursor: pointer;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.posting-item:hover {
+  border-color: #0969da;
+}
+
+.posting-item-selected {
+  background-color: #ddf4ff;
+  border-color: #0969da;
+}
+
+.posting-preview {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.posting-meta {
+  font-size: 0.85rem;
+  color: #424a53;
+}
+
+.posting-detail {
+  display: grid;
+  gap: 1rem;
+  padding: 1rem;
+  background-color: #f6f8fa;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+}
+
+.posting-detail-meta {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+}
+
+.posting-detail-meta p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.posting-link {
+  color: #0969da;
+}
+
+.posting-link-inert {
+  color: #424a53;
+}
+
+.posting-body {
+  padding: 0.85rem;
+  background-color: #ffffff;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.empty-state {
+  margin: 0.5rem 0 0;
   color: #424a53;
 }

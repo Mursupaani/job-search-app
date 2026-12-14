@@ -33,6 +33,14 @@ jobs:
             --workdir /web \
             "$node_image" \
             npm audit --package-lock-only
+      - name: Test web posting helpers and API client
+        run: |
+          node_image=$(awk '/^FROM node:/ { print $2; exit }' server/Dockerfile)
+          docker run --rm \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/web,target=/web,readonly" \
+            --workdir /web \
+            "$node_image" \
+            npm test
       - name: Typecheck server
         run: |
           test_image=$(docker build --quiet --file server/Dockerfile --target auth-check-tests .)

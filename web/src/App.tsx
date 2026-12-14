@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { checkSession, signIn, signOut } from "./api.ts";
+import { PostingsWorkspace } from "./PostingsWorkspace.tsx";
 
 type ViewState = "loading" | "signed-out" | "signed-in" | "error";
 
@@ -70,8 +71,13 @@ export function App() {
     }
   }
 
+  const handleSessionExpired = useCallback(() => {
+    setView("signed-out");
+    setStatusMessage("Your session ended. Sign in again.");
+  }, []);
+
   return (
-    <main className="app-shell">
+    <main className={view === "signed-in" ? "app-shell app-shell-wide" : "app-shell"}>
       <h1>Job Search</h1>
 
       {view === "loading" && (
@@ -130,23 +136,12 @@ export function App() {
       )}
 
       {view === "signed-in" && (
-        <section className="signed-in-panel">
-          <p>
-            You are signed in. The job postings workspace will live here in the
-            next issue.
-          </p>
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={busy}
-            onClick={() => void handleSignOut()}
-          >
-            Sign out
-          </button>
-          <p role="status" className="status-message">
-            {statusMessage}
-          </p>
-        </section>
+        <PostingsWorkspace
+          busy={busy}
+          authStatusMessage={statusMessage}
+          onSignOut={() => void handleSignOut()}
+          onSessionExpired={handleSessionExpired}
+        />
       )}
     </main>
   );

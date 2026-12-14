@@ -98,15 +98,26 @@ page, and sign-out. Remember me and password reset are follow-up work.
 
 Use the same browser exercise command and certificate trust steps above (`bash
 db/test-postgresql.sh --browser-auth-check`), then open
-`https://127.0.0.1:3000/` in your browser after trusting the printed
-certificate. On load, the React app checks the session via `GET /auth/session`
-(`200` with `{"authenticated":false}` when signed out, avoiding `401` browser
-console noise) and shows the sign-in form. Enter the printed fictional
-username (or email) and password and select **Sign in**. Reload the page to
-confirm the `__Host-` session cookie persists, then select **Sign out** (which
-sends `POST /auth/sign-out` with `Accept: application/json`, revokes the session
-in PostgreSQL, clears the cookie, and returns `204`) to return to the sign-in
-form.
+`https://127.0.0.1:3000/` in your browser with DevTools Console open after
+trusting the printed certificate:
+
+1. On load, the React app checks the session via `GET /auth/session` (`200` with
+   `{"authenticated":false}` when signed out, so DevTools Console stays free of
+   `401` errors) and shows the sign-in form.
+2. Enter the printed fictional username (or email) and password and select
+   **Sign in**.
+3. Paste a multi-line job posting with indentation and a valid `https://` source
+   URL, then select **Save posting**. Confirm the new posting appears at the top
+   of **Your saved postings** and opens in **Selected posting** with whitespace
+   preserved and a clickable `rel="noopener noreferrer"` link.
+4. Save a second posting without a source URL (`No source link saved`), and test
+   an invalid URL such as `javascript:alert(1)` to confirm inline validation
+   blocks it.
+5. Reload the page to confirm the `__Host-` session cookie and PostgreSQL rows
+   persist, click each saved posting to reopen it (`GET /api/postings/:id`), and
+   select **Sign out** (`POST /auth/sign-out` with `Accept: application/json`,
+   clearing the cookie and returning `204`) to return to the sign-in form with
+   in-memory postings cleared.
 
 ## Save and reopen a posting over local HTTPS
 
