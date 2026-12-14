@@ -39,9 +39,9 @@ jobs:
             exit 1
           fi
           docker compose exec -T server sh -ec '
-            for file in local-auth-server.ts auth-check.ts auth-check-form.html auth-check-form.js; do
-              if test -e "src/$file"; then
-                echo "Exercise file found in the default server image: $file" >&2
+            for path in tests src/local-auth-server.ts src/auth-check.ts src/auth-check-form.html src/auth-check-form.js; do
+              if test -e "$path"; then
+                echo "Test or exercise path found in the default server image: $path" >&2
                 exit 1
               fi
             done

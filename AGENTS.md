@@ -48,6 +48,20 @@ version, have them read the same declaration or call the same script.
 Link setup documentation to that declaration. Let the package manager
 generate its lockfile.
 
+## Keep tests and local exercises out of runtime images
+
+- Follow the [repository layout](HARNESS.md#repository-layout). Keep automated
+  tests and their fixtures in test directories. Give manual exercises their
+  own development entry point and Docker target.
+- Select Docker targets explicitly in scripts and Compose. Copy only the
+  application files needed by each runtime target. Include test files,
+  fictional data, and exercise-only routes and assets only in the targets
+  that need them.
+- When changing what an image includes, verify the built image in CI. The
+  default HTTPS image check must catch bundled test directories and exercise
+  assets and confirm that exercise routes return `404`. Apply equivalent
+  checks to the production image when that target is added.
+
 ## Before publishing changes to GitHub
 
 Before starting issue work or opening a pull request, follow the

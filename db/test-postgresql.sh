@@ -93,7 +93,7 @@ if [[ "$mode" == --auth-check || "$mode" == --browser-auth-check ]]; then
         docker exec "$server_container" node --test tests/auth-check.test.ts
     fi
 elif [[ "$mode" == --verify-password ]]; then
-    test_image=$(docker build --quiet server)
+    test_image=$(docker build --quiet --target password-tests server)
     # Share PostgreSQL's loopback interface without publishing a database port.
     docker run --rm --network "container:$container" \
         --env PGHOST=127.0.0.1 --env PGUSER=postgres --env PGDATABASE=job_search_test \
