@@ -84,6 +84,15 @@ In GitHub, open **Repository smoke check** and expand **Test verifying an
 account password in PostgreSQL**. See the [Node.js Argon2 API](https://nodejs.org/api/crypto.html#cryptoargon2algorithm-parameters-callback)
 and [OWASP guidance on Argon2id](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#argon2id).
 
+## Local session exercise
+
+The [fourth migration](../db/migrations/004_sessions.sql) creates `sessions`.
+Each row links an account to a SHA-256 hash of a randomly generated sign-in
+token. The row also stores a time-zone-aware expiry and an optional revocation
+timestamp. A regular session in the local exercise expires 30 minutes after
+sign-in. The server checks the expiry and revocation timestamp each time the
+browser opens the protected page. See the [local exercise](local-https.md#try-a-regular-sign-in-session).
+
 ## Ownership of linked records
 
 Relationships between account-owned records must stay within one account. For
