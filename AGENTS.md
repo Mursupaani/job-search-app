@@ -76,6 +76,14 @@ uses the signed-in account and can prevent that account from approving.
 If the workflow fails, diagnose it and retry through the bot. After opening,
 verify the bot author and the intended issue link on the published PR.
 
+In every PR body, include a short **Reading guide** splitting changed files
+into **Start here** (1–2 core files) and **Supporting** (tests, docs, CI)
+with a one-line note on each (using repository-relative paths, never local
+machine paths). When the PR makes an architectural or systems design choice,
+include a **Design choices** section stating what was chosen, why, and the
+main alternative or trade-off. Omit **Design choices** on trivial changes
+with none.
+
 Before publishing each revision, inspect the exact files and filenames being
 published for the personal information and secrets described below. Open
 screenshots and other visual files when they are included. Remove sensitive
@@ -94,6 +102,19 @@ for each new commit. When both CI and the review pass on the latest commit,
 post a concise review summary (including the reviewed commit SHA and verdict)
 on the PR and ask for human approval. If progress requires the user's help,
 report the specific blocker.
+
+When asking the user for human approval in chat, format the handoff as a
+concise **Review brief** for local IDE review with three sections:
+
+- **Worth your eyes:** 2–3 concrete human-judgment checks covering observable
+  behavior, requirements alignment, and any edits to `AGENTS.md`,
+  `.agents/skills/`, or `.github/workflows/`.
+- **Design choices:** Highlight architectural or systems design choices when
+  present, stating what was chosen, why, and the main alternative or
+  trade-off. Omit this section on trivial changes with none.
+- **Reading guide:** Clickable local file and line-range links split into
+  **Start here** (1–2 core files) and **Supporting** (tests, docs, CI) with
+  a one-line note on each.
 
 ## Code Review Rules
 
