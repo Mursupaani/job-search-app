@@ -32,8 +32,8 @@ jobs:
     steps:
       - name: Open the pull request once
         run: |
-          if [[ ! "$PR_BRANCH" =~ ^codex/[a-zA-Z0-9._/-]+$ ]]; then
-            echo "Use a development branch under codex/." >&2
+          if [[ ! "$PR_BRANCH" =~ ^dev/[a-zA-Z0-9._/-]+$ ]]; then
+            echo "Use a development branch under dev/." >&2
             exit 1
           fi
           existing_pr=$(gh pr list --state open --base main --head "$PR_BRANCH" --json url --jq '.[0].url // empty')

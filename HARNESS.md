@@ -110,9 +110,10 @@ defined in [section 8](#8-ai-usage-spending-and-data-protection).
 
 ### Current work boundary
 
-The current work is preparation of the harness. This section does not authorize
-starting application implementation, purchasing hosting, connecting to live
-email, or publishing the project.
+Local prototype development is underway using fictional data, one approved
+GitHub issue at a time. Purchasing hosting, connecting to live email, or
+deploying with real CVs or other personal data still requires separate user
+approval.
 
 ## 2. Email access and privacy
 
@@ -724,11 +725,21 @@ when packaging tests or local exercises. The current server layout is:
 ```text
 server/
 ├── src/
-│   └── account-password.ts
+│   ├── http-server.ts
+│   ├── account-password.ts
+│   ├── auth-check.ts
+│   ├── local-session.ts
+│   ├── local-auth-server.ts
+│   ├── auth-check-form.html
+│   └── auth-check-form.js
 ├── tests/
-│   └── account-password.test.ts
+│   ├── account-password.test.ts
+│   ├── auth-check.test.ts
+│   └── fictional-account.ts
 ├── package.json
 ├── package-lock.json
+├── tsconfig.json
+├── start-local-https.sh
 └── Dockerfile
 ```
 
@@ -738,30 +749,32 @@ new service directories when their implementation is needed.
 
 ### GitHub issues, review, and delivery
 
-- Work on one active GitHub issue at a time. Codex creates the issues and uses
-  the built-in GitHub Actions bot to open pull requests. The user reviews with
-  their existing account. Each issue describes the expected behavior, how to
-  verify it, and what the user will learn about the stack.
+- Work on one active GitHub issue at a time. The coding agent creates the
+  issues, develops on a `dev/**` branch, and uses the built-in GitHub Actions
+  bot to open pull requests. The user reviews with their existing account. Each
+  issue describes the expected behavior, how to verify it, and what the user
+  will learn about the stack.
 - Follow the [standards and best-practices check](AGENTS.md#before-starting-work-or-making-recommendations)
   before starting work on any issue or recommending a workflow or dependency.
 - Link every PR to the GitHub issue it addresses in the PR description.
-- Require two sign-offs on the latest revision before merging. For the prototype,
-  Codex waits for CI to pass on the commit it intends to present, then posts
-  `@codex review` to request an independent Codex review. GitHub Actions
-  automatically publishes the verdict as a required check on the reviewed
-  commit.
-- When CI and the Codex verdict both pass, Codex asks the user for a formal
-  **Approve** review on GitHub. Each new commit requires CI, a fresh Codex
-  verdict, and a fresh user approval. Require both sign-offs and passing CI
-  before merge.
+- Require passing CI, an independent fresh-context agent review, and human
+  approval on the latest revision before merging. After CI passes on the commit
+  being presented, the coding agent runs a fresh-context, read-only review
+  subagent using the `pr-review` skill and posts its concise review summary
+  (with the reviewed commit SHA and verdict) on the PR.
+- When CI and the fresh-context review both pass, the coding agent asks the
+  user for a formal **Approve** review on GitHub. Each new commit requires
+  passing CI, a fresh review on that commit, and a fresh user approval before
+  merge.
 - During CI setup, use a small PR to verify that the bot can open a PR, the user
-  can approve it, and GitHub enforces both sign-offs and the CI checks in the
-  public repository. If GitHub asks the user to select **Approve workflows to
-  run**, that starts the checks. The user submits their code review separately.
+  can approve it, and GitHub enforces the required CI checks and human approval
+  in the public repository. If GitHub asks the user to select **Approve
+  workflows to run**, that starts the checks. The user submits their code
+  review separately.
 - Use fictional data in public issues, pull requests, screenshots, and CI
-  output. During the human review, examine changes to `AGENTS.md` and
-  `.github/workflows/` for effects on what gets reviewed and what must pass
-  before merging.
+  output. During the human review, examine changes to `AGENTS.md`,
+  `.agents/skills/`, and `.github/workflows/` for effects on what gets reviewed
+  and what must pass before merging.
 - Set up CI/CD. Run tests and build checks on PR revisions. Prepare a verified
   build for deployment and connect deployment when the hosting target is ready.
   Explain CI and CD during implementation by walking through the first pipeline
@@ -779,11 +792,6 @@ new service directories when their implementation is needed.
   the pieces fit together. Explain new tools and terms when we first use them.
   Give me a small change I can make or a result I can predict to check my
   understanding. Wait for me to say I’m ready before moving to the next issue.
-
-**Open for the next review workflow update.** Document who can authorize a
-recovery and how a repair PR can receive independent review and passing CI if
-the default branch's parser stops recognizing Codex verdicts. Include
-`.github/scripts/` in the human review of changes to the review workflow.
 
 ### First build milestone
 

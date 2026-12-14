@@ -2,7 +2,8 @@ name: Repository checks
 
 on:
   push:
-    branches: ['codex/**']
+    # Keep codex/** so the transition PR runs CI; open-development-pr.yml enforces dev/** for new PRs.
+    branches: ['dev/**', 'codex/**']
 
 permissions:
   contents: read
@@ -23,7 +24,6 @@ jobs:
             --workdir /app \
             node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 \
             npm audit --package-lock-only
-      - run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py' -v
       - name: Test saving job postings in PostgreSQL
         run: bash db/test-postgresql.sh
       - name: Test verifying an account password in PostgreSQL

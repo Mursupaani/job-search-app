@@ -35,10 +35,11 @@ inform the proposed approach.
 
 ## Project skills
 
-Suggest `$tdd` when an issue has a concrete behavior we can verify with a
-failing test. Suggest `$diagnosing-bugs` when a failure is hard to reproduce or
-a performance regression needs a baseline. Briefly explain what the skill
-would help verify. Use it when the user opts in.
+Suggest the `tdd` skill when an issue has a concrete behavior we can verify
+with a failing test. Suggest the `diagnosing-bugs` skill when a failure is hard
+to reproduce or a performance regression needs a baseline. Briefly explain what
+the skill would help verify. Use it when the user opts in. Use the `pr-review`
+skill for fresh-context pull request reviews after CI passes.
 
 ## Dependency versions
 
@@ -86,11 +87,13 @@ creating a commit directly on GitHub.
 A request to open or update a PR includes following it through to human review.
 Follow the [delivery rules](HARNESS.md#github-issues-review-and-delivery)
 without waiting for another prompt. Watch CI on the latest commit. Once CI
-passes, post `@codex review` unless a review has already been requested or
-completed for that commit. Wait for the published Codex verdict. Address
-in-scope failures or findings and repeat the checks for each new commit.
-Ask for human approval when both CI and the verdict pass on the latest commit.
-If progress requires the user's help, report the specific blocker.
+passes, run a fresh-context, read-only review subagent using the `pr-review`
+skill against the latest commit unless a review has already passed for that
+commit. Address in-scope failures or findings and repeat CI and a fresh review
+for each new commit. When both CI and the review pass on the latest commit,
+post a concise review summary (including the reviewed commit SHA and verdict)
+on the PR and ask for human approval. If progress requires the user's help,
+report the specific blocker.
 
 ## Code Review Rules
 
