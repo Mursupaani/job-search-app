@@ -90,7 +90,8 @@ The [fourth migration](../db/migrations/004_sessions.sql) creates `sessions`.
 Each row links an account to a SHA-256 hash of a randomly generated sign-in
 token. The row also stores a time-zone-aware expiry and an optional revocation
 timestamp. A regular session in the local exercise expires 30 minutes after
-sign-in. The server checks the expiry and revocation timestamp each time the
+sign-in. Signing out sets the revocation timestamp so replaying the old cookie
+is rejected. The server checks the expiry and revocation timestamp each time the
 browser opens the protected page. See the [local exercise](local-https.md#try-a-regular-sign-in-session).
 
 ## Ownership of linked records

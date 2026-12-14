@@ -60,7 +60,9 @@ jobs:
               "https://127.0.0.1:3000/auth/$asset")
             test "$asset_status" = 404
           done
-          sign_in_status=$(curl --silent --show-error --cacert "$cert_dir/cert.pem" \
-            --output /dev/null --write-out '%{http_code}' --request POST \
-            https://127.0.0.1:3000/auth/sign-in)
-          test "$sign_in_status" = 404
+          for action in sign-in sign-out; do
+            action_status=$(curl --silent --show-error --cacert "$cert_dir/cert.pem" \
+              --output /dev/null --write-out '%{http_code}' --request POST \
+              "https://127.0.0.1:3000/auth/$action")
+            test "$action_status" = 404
+          done

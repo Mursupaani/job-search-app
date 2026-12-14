@@ -95,6 +95,23 @@ function signedInPage(cookie?: string) {
   });
 }
 
+function signOut(
+  cookie?: string,
+  requestOrigin: string | null = origin,
+  secFetchSite?: string,
+) {
+  const headers = new Headers();
+  if (cookie) headers.set("Cookie", cookie);
+  if (requestOrigin !== null) headers.set("Origin", requestOrigin);
+  if (secFetchSite !== undefined) headers.set("Sec-Fetch-Site", secFetchSite);
+  return fetch(`${origin}/auth/sign-out`, {
+    method: "POST",
+    headers,
+    redirect: "manual",
+    signal: AbortSignal.timeout(5000),
+  });
+}
+
 test("the protected page requires a session", async () => {
   assert.equal((await signedInPage()).status, 401);
 });
@@ -151,4 +168,98 @@ test("a fictional account can open the protected page until the session expires"
     await client.end();
   }
   assert.equal((await signedInPage(tokenCookie)).status, 401);
+});
+
+test("signing out revokes the session on the server and clears the cookie", async () => {
+  const { username, password } = await getAccount();
+  const signedIn = await signIn(username, password);
+  assert.equal(signedIn.status, 204);
+  const setCookie = signedIn.headers.get("set-cookie");
+  assert.ok(setCookie);
+  const tokenCookie = setCookie.split(";", 1)[0];
+  assert.equal((await signedInPage(tokenCookie)).status, 200);
+
+  const response = await signOut(tokenCookie);
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get("location"), "/auth/check-form");
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  const clearedCookie = response.headers.get("set-cookie");
+  assert.ok(clearedCookie);
+  assert.match(clearedCookie, /^__Host-job-search-session=;/);
+  assert.match(clearedCookie, /; Path=\//);
+  assert.match(clearedCookie, /; Secure\b/);
+  assert.match(clearedCookie, /; HttpOnly\b/);
+  assert.match(clearedCookie, /; SameSite=Lax\b/);
+  assert.match(clearedCookie, /; Max-Age=0\b/);
+  assert.doesNotMatch(clearedCookie, /;\s*Domain=/i);
+
+  // Replaying the old session cookie must be rejected by the server.
+  assert.equal((await signedInPage(tokenCookie)).status, 401);
+});
+
+test("sign-out rejects cross-origin and non-same-origin requests without revoking the session", async () => {
+  const { username, password } = await getAccount();
+  const signedIn = await signIn(username, password);
+  assert.equal(signedIn.status, 204);
+  const setCookie = signedIn.headers.get("set-cookie");
+  assert.ok(setCookie);
+  const tokenCookie = setCookie.split(";", 1)[0];
+
+  for (const [requestOrigin, secFetchSite] of [
+    [null, undefined],
+    ["https://other.example.test", undefined],
+    [origin, "cross-site"],
+    [origin, "same-site"],
+    [origin, "none"],
+  ] as const) {
+    const response = await signOut(tokenCookie, requestOrigin, secFetchSite);
+    assert.equal(response.status, 403);
+    assert.equal(response.headers.has("set-cookie"), false);
+  }
+
+  // The session must remain active after rejected sign-out attempts.
+  assert.equal((await signedInPage(tokenCookie)).status, 200);
+});
+
+test("sign-out requires POST and allows idempotent sign-out without a cookie", async () => {
+  const { username, password } = await getAccount();
+  const signedIn = await signIn(username, password);
+  assert.equal(signedIn.status, 204);
+  const setCookie = signedIn.headers.get("set-cookie");
+  assert.ok(setCookie);
+  const tokenCookie = setCookie.split(";", 1)[0];
+
+  const getAttempt = await fetch(`${origin}/auth/sign-out`, {
+    headers: { Cookie: tokenCookie, Origin: origin },
+    redirect: "manual",
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(getAttempt.status, 405);
+  assert.equal(getAttempt.headers.get("allow"), "POST");
+  assert.equal(getAttempt.headers.has("set-cookie"), false);
+  assert.equal((await signedInPage(tokenCookie)).status, 200);
+
+  const withoutCookie = await signOut(undefined, origin, "same-origin");
+  assert.equal(withoutCookie.status, 303);
+  assert.equal(withoutCookie.headers.get("location"), "/auth/check-form");
+  assert.match(withoutCookie.headers.get("set-cookie") ?? "", /; Max-Age=0\b/);
+});
+
+test("the protected page renders a sign-out form allowed by its CSP", async () => {
+  const { username, password } = await getAccount();
+  const signedIn = await signIn(username, password);
+  assert.equal(signedIn.status, 204);
+  const setCookie = signedIn.headers.get("set-cookie");
+  assert.ok(setCookie);
+  const tokenCookie = setCookie.split(";", 1)[0];
+
+  const page = await signedInPage(tokenCookie);
+  assert.equal(page.status, 200);
+  assert.match(
+    page.headers.get("content-security-policy") ?? "",
+    /(?:^|;\s*)form-action 'self'(?:;|$)/,
+  );
+  const html = await page.text();
+  assert.match(html, /<form[^>]+method="post"[^>]+action="\/auth\/sign-out"/i);
+  assert.match(html, /<button[^>]*>Sign out<\/button>/);
 });

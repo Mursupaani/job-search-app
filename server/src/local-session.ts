@@ -5,14 +5,31 @@ import { checkCredentials } from "./auth-check.ts";
 
 const origin = "https://127.0.0.1:3000";
 const cookieName = "__Host-job-search-session";
+const cookieAttributes = "Path=/; Secure; HttpOnly; SameSite=Lax";
 
 function hashToken(token: string): Buffer {
   return createHash("sha256").update(token).digest();
 }
 
+function isSameOriginRequest(request: IncomingMessage): boolean {
+  const secFetchSite = request.headers["sec-fetch-site"];
+  if (secFetchSite !== undefined && secFetchSite !== "same-origin") {
+    return false;
+  }
+  return request.headers.origin === origin;
+}
+
+function readSessionToken(request: IncomingMessage): string | null {
+  const cookie = request.headers.cookie?.split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${cookieName}=`));
+  const token = cookie?.slice(cookieName.length + 1);
+  return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
+}
+
 export async function signIn(request: IncomingMessage, response: ServerResponse): Promise<void> {
   response.setHeader("Cache-Control", "no-store");
-  if (request.method === "POST" && request.headers.origin !== origin) {
+  if (request.method === "POST" && !isSameOriginRequest(request)) {
     response.writeHead(403).end();
     return;
   }
@@ -30,7 +47,7 @@ export async function signIn(request: IncomingMessage, response: ServerResponse)
       [hashToken(token), accountId],
     );
     response.writeHead(204, {
-      "Set-Cookie": `${cookieName}=${token}; Path=/; Secure; HttpOnly; SameSite=Lax`,
+      "Set-Cookie": `${cookieName}=${token}; ${cookieAttributes}`,
     }).end();
   });
 }
@@ -42,11 +59,8 @@ export async function showSignedInPage(request: IncomingMessage, response: Serve
     return;
   }
 
-  const cookie = request.headers.cookie?.split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(`${cookieName}=`));
-  const token = cookie?.slice(cookieName.length + 1);
-  if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+  const token = readSessionToken(request);
+  if (!token) {
     response.writeHead(401).end("Sign in first.");
     return;
   }
@@ -72,10 +86,48 @@ export async function showSignedInPage(request: IncomingMessage, response: Serve
     }
     response.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+      "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'",
       "X-Content-Type-Options": "nosniff",
-    }).end('<!doctype html><html lang="en"><meta charset="utf-8"><title>Signed in</title><h1>Signed in</h1></html>');
+    }).end('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Signed in</title><main><h1>Signed in</h1><form method="post" action="/auth/sign-out"><button>Sign out</button></form></main></html>');
   } catch {
     response.writeHead(500).end("Could not check the session.");
   }
+}
+
+export async function signOut(request: IncomingMessage, response: ServerResponse): Promise<void> {
+  response.setHeader("Cache-Control", "no-store");
+  if (request.method !== "POST") {
+    response.writeHead(405, { Allow: "POST" }).end();
+    return;
+  }
+
+  if (!isSameOriginRequest(request)) {
+    response.writeHead(403).end();
+    return;
+  }
+
+  const token = readSessionToken(request);
+  if (token) {
+    const client = new Client({ connectionTimeoutMillis: 5000 });
+    try {
+      try {
+        await client.connect();
+        await client.query(
+          `UPDATE sessions SET revoked_at = CURRENT_TIMESTAMP
+           WHERE token_hash = $1 AND revoked_at IS NULL`,
+          [hashToken(token)],
+        );
+      } finally {
+        await client.end();
+      }
+    } catch {
+      response.writeHead(500).end("Could not sign out.");
+      return;
+    }
+  }
+
+  response.writeHead(303, {
+    Location: "/auth/check-form",
+    "Set-Cookie": `${cookieName}=; ${cookieAttributes}; Max-Age=0`,
+  }).end();
 }
