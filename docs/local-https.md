@@ -92,3 +92,42 @@ expiry and sign-out revocation (including replaying the old cookie after sign-ou
 and verifies that the rejected cookie receives `401 Unauthorized`. This exercise
 covers regular sign-in, a protected read-only page, and sign-out. Remember me
 and password reset are follow-up work.
+
+## Save and reopen a posting over local HTTPS
+
+The exercise entry point also exposes authenticated job-posting routes backed by
+the `job_postings` table:
+
+- `POST /api/postings` accepts JSON `{ "originalText": "...", "sourceUrl": "https://..." }`
+  (with optional `sourceUrl`), requires an active session cookie (`401`) and
+  same-origin CSRF headers (`403`), validates `http:`/`https:` URLs (`400`),
+  derives `owner_id` from the server session, and responds `201 Created` with a
+  `Location: /api/postings/<id>` header.
+- `GET /api/postings` returns `{ "postings": [...] }` for the signed-in account
+  only, newest first.
+- `GET /api/postings/:id` reopens one saved posting owned by the signed-in
+  account, or returns `404 Not Found` for invalid IDs, missing rows, and
+  postings owned by another account so existence cannot be enumerated.
+
+`bash db/test-postgresql.sh --auth-check` exercises these routes with two
+fictional accounts, sign-out revocation, CSRF rejection, and payload validation.
+To try the routes by hand against `bash db/test-postgresql.sh --browser-auth-check`,
+sign in with `curl` using the printed certificate path and disposable account:
+
+```sh
+cookies=$(mktemp)
+curl -fsS --cacert /path/from/script/cert.pem -c "$cookies" \
+  -H 'Origin: https://127.0.0.1:3000' -H 'Content-Type: application/json' \
+  -d '{"identifier":"fictional-pilot","password":"<printed-password>"}' \
+  https://127.0.0.1:3000/auth/sign-in
+
+curl -i --cacert /path/from/script/cert.pem -b "$cookies" \
+  -H 'Origin: https://127.0.0.1:3000' -H 'Content-Type: application/json' \
+  -d '{"originalText":"Fictional backend role","sourceUrl":"https://jobs.example.test/roles/1"}' \
+  https://127.0.0.1:3000/api/postings
+
+curl -i --cacert /path/from/script/cert.pem -b "$cookies" \
+  https://127.0.0.1:3000/api/postings/1
+```
+
+Remove the temporary cookie file when finished (`rm -f "$cookies"`).

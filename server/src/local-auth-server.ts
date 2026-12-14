@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { checkCredentials } from "./auth-check.ts";
+import { handlePostingById, handlePostingsCollection } from "./job-postings.ts";
 import { showSignedInPage, signIn, signOut } from "./local-session.ts";
 import { handleHealth, startHttpsServer } from "./http-server.ts";
 
@@ -40,6 +41,15 @@ startHttpsServer((request, response) => {
   }
   if (path === "/auth/signed-in") {
     void showSignedInPage(request, response);
+    return;
+  }
+  if (path === "/api/postings") {
+    void handlePostingsCollection(request, response);
+    return;
+  }
+  const postingMatch = /^\/api\/postings\/([^/]+)$/.exec(path ?? "");
+  if (postingMatch) {
+    void handlePostingById(request, response, postingMatch[1]);
     return;
   }
 

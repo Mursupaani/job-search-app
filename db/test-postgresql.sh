@@ -91,7 +91,7 @@ if [[ "$mode" == --auth-check || "$mode" == --browser-auth-check ]]; then
         printf 'Open in your browser after trusting the certificate: https://127.0.0.1:3000/auth/check-form\n'
         read -r -p "Press Enter to remove the exercise containers. "
     else
-        docker exec "$server_container" node --test tests/auth-check.test.ts
+        docker exec "$server_container" node --test tests/auth-check.test.ts tests/job-postings.test.ts
     fi
 elif [[ "$mode" == --verify-password ]]; then
     test_image=$(docker build --quiet --target password-tests server)

@@ -14,9 +14,9 @@ USER node
 CMD ["sh", "./start-local-https.sh"]
 
 FROM local-https AS auth-check-tests
-COPY src/account-password.ts src/auth-check.ts src/local-auth-server.ts src/local-session.ts ./src/
+COPY src/account-password.ts src/auth-check.ts src/job-postings.ts src/local-auth-server.ts src/local-session.ts ./src/
 COPY src/auth-check-form.html src/auth-check-form.js ./src/
-COPY tests/auth-check.test.ts tests/fictional-account.ts ./tests/
+COPY tests/auth-check.test.ts tests/fictional-account.ts tests/job-postings.test.ts ./tests/
 CMD ["sh", "./start-local-https.sh", "src/local-auth-server.ts"]
 
 FROM server-base AS password-tests
