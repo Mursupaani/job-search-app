@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { checkCredentials } from "./auth-check.ts";
-import { showSignedInPage, signIn } from "./local-session.ts";
+import { showSignedInPage, signIn, signOut } from "./local-session.ts";
 import { handleHealth, startHttpsServer } from "./http-server.ts";
 
 const browserExercise = new Map([
@@ -32,6 +32,10 @@ startHttpsServer((request, response) => {
 
   if (path === "/auth/sign-in") {
     void signIn(request, response);
+    return;
+  }
+  if (path === "/auth/sign-out") {
+    void signOut(request, response);
     return;
   }
   if (path === "/auth/signed-in") {

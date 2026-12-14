@@ -77,12 +77,18 @@ entering the fictional credentials, open
 Expect **Sign in first.** In the form tab, enter the printed fictional
 credentials and select **Sign in**. The browser opens the **Signed in** page.
 Use your browser's reload shortcut, such as Ctrl+R on Windows or Linux or
-Command+R on macOS. The page should still open. To repeat with a fresh session,
-remove the site's cookies or restart the exercise with new containers.
+Command+R on macOS. The page should still open. Select **Sign out** to revoke
+the session on the server, clear the cookie, and return to the sign-in form.
+Revisit `https://127.0.0.1:3000/auth/signed-in` (or use your browser's Back
+button) and expect **Sign in first.**
 
 The browser sends the session cookie on the next HTTPS request. PostgreSQL
 stores a hash of the token and a deadline 30 minutes from sign-in. Reloading
-does not extend the deadline. The automated test moves the fictional session's
-deadline into the past and verifies that the same cookie then receives
-`401 Unauthorized`. This exercise covers regular sign-in and a protected
-read-only page. Remember me, sign-out, and password reset are follow-up work.
+does not extend the deadline. Clicking **Sign out** submits a same-origin
+`POST` to `/auth/sign-out`, sets `revoked_at` on the matching row in
+PostgreSQL, clears the `__Host-` cookie with `Max-Age=0`, and redirects back
+to `/auth/check-form` with `303 See Other`. The automated test checks both
+expiry and sign-out revocation (including replaying the old cookie after sign-out)
+and verifies that the rejected cookie receives `401 Unauthorized`. This exercise
+covers regular sign-in, a protected read-only page, and sign-out. Remember me
+and password reset are follow-up work.
