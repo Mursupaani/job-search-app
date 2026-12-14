@@ -295,3 +295,51 @@ test("the protected page renders a sign-out form allowed by its CSP", async () =
   assert.match(html, /<form[^>]+method="post"[^>]+action="\/auth\/sign-out"/i);
   assert.match(html, /<button[^>]*>Sign out<\/button>/);
 });
+
+function sessionStatus(cookie?: string) {
+  return fetch(`${origin}/auth/session`, {
+    headers: cookie ? { Cookie: cookie } : undefined,
+    signal: AbortSignal.timeout(5000),
+  });
+}
+
+test("GET /auth/session reports unauthenticated, authenticated, and signed-out states with 200", async () => {
+  for (const cookie of [undefined, "__Host-job-search-session=invalid"]) {
+    const response = await sessionStatus(cookie);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") ?? "", /^application\/json\b/);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.deepEqual(await response.json(), { authenticated: false });
+  }
+
+  const { username, password } = await getAccount();
+  const signedIn = await signIn(username, password);
+  assert.equal(signedIn.status, 204);
+  const setCookie = signedIn.headers.get("set-cookie");
+  assert.ok(setCookie);
+  const tokenCookie = setCookie.split(";", 1)[0];
+
+  const activeResponse = await sessionStatus(tokenCookie);
+  assert.equal(activeResponse.status, 200);
+  assert.match(activeResponse.headers.get("content-type") ?? "", /^application\/json\b/);
+  assert.equal(activeResponse.headers.get("cache-control"), "no-store");
+  assert.equal(activeResponse.headers.get("x-content-type-options"), "nosniff");
+  assert.deepEqual(await activeResponse.json(), { authenticated: true });
+
+  const signedOut = await signOut(tokenCookie, origin, "same-origin", "application/json");
+  assert.equal(signedOut.status, 204);
+
+  const revokedResponse = await sessionStatus(tokenCookie);
+  assert.equal(revokedResponse.status, 200);
+  assert.deepEqual(await revokedResponse.json(), { authenticated: false });
+});
+
+test("POST /auth/session is rejected with 405", async () => {
+  const response = await fetch(`${origin}/auth/session`, {
+    method: "POST",
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(response.status, 405);
+  assert.equal(response.headers.get("allow"), "GET");
+});

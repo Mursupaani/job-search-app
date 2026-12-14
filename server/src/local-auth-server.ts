@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { checkCredentials } from "./auth-check.ts";
 import { handlePostingById, handlePostingsCollection } from "./job-postings.ts";
-import { showSignedInPage, signIn, signOut } from "./local-session.ts";
+import { getSessionStatus, showSignedInPage, signIn, signOut } from "./local-session.ts";
 import { handleHealth, startHttpsServer } from "./http-server.ts";
 import { handleWebAppRequest } from "./web-assets.ts";
 
@@ -45,6 +45,10 @@ startHttpsServer((request, response) => {
   }
   if (path === "/auth/signed-in") {
     void showSignedInPage(request, response);
+    return;
+  }
+  if (path === "/auth/session") {
+    void getSessionStatus(request, response);
     return;
   }
   if (path === "/api/postings") {

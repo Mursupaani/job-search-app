@@ -79,6 +79,26 @@ export async function signIn(request: IncomingMessage, response: ServerResponse)
   });
 }
 
+export async function getSessionStatus(request: IncomingMessage, response: ServerResponse): Promise<void> {
+  response.setHeader("Cache-Control", "no-store");
+  response.setHeader("X-Content-Type-Options", "nosniff");
+  if (request.method !== "GET") {
+    response.writeHead(405, { Allow: "GET" }).end();
+    return;
+  }
+
+  try {
+    const session = await runWithSession(request, async () => true);
+    response.writeHead(200, {
+      "Content-Type": "application/json",
+    }).end(JSON.stringify({ authenticated: session.authenticated }));
+  } catch {
+    response.writeHead(500, {
+      "Content-Type": "application/json",
+    }).end(JSON.stringify({ error: "Could not check the session." }));
+  }
+}
+
 export async function showSignedInPage(request: IncomingMessage, response: ServerResponse): Promise<void> {
   response.setHeader("Cache-Control", "no-store");
   if (request.method !== "GET") {

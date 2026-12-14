@@ -3,18 +3,25 @@ export type SignInResult = "signed-in" | "invalid-credentials";
 
 /** Checks whether the current browser session cookie is active. */
 export async function checkSession(): Promise<SessionState> {
-  const response = await fetch("/api/postings", {
+  const response = await fetch("/auth/session", {
     method: "GET",
     mode: "same-origin",
     redirect: "error",
   });
-  if (response.status === 200) {
-    return "authenticated";
+  if (response.status !== 200) {
+    throw new Error(`Unexpected session check status: ${response.status}`);
   }
-  if (response.status === 401) {
-    return "unauthenticated";
+  const data: unknown = await response.json();
+  if (
+    typeof data === "object" &&
+    data !== null &&
+    typeof (data as { authenticated?: unknown }).authenticated === "boolean"
+  ) {
+    return (data as { authenticated: boolean }).authenticated
+      ? "authenticated"
+      : "unauthenticated";
   }
-  throw new Error(`Unexpected session check status: ${response.status}`);
+  throw new Error("Unexpected session check response");
 }
 
 /** Authenticates with username or email and password, setting the session cookie. */

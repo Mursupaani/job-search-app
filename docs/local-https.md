@@ -99,8 +99,9 @@ page, and sign-out. Remember me and password reset are follow-up work.
 Use the same browser exercise command and certificate trust steps above (`bash
 db/test-postgresql.sh --browser-auth-check`), then open
 `https://127.0.0.1:3000/` in your browser after trusting the printed
-certificate. On load, the React app checks the session via `GET /api/postings`
-and shows the sign-in form when signed out (`401`). Enter the printed fictional
+certificate. On load, the React app checks the session via `GET /auth/session`
+(`200` with `{"authenticated":false}` when signed out, avoiding `401` browser
+console noise) and shows the sign-in form. Enter the printed fictional
 username (or email) and password and select **Sign in**. Reload the page to
 confirm the `__Host-` session cookie persists, then select **Sign out** (which
 sends `POST /auth/sign-out` with `Accept: application/json`, revokes the session
