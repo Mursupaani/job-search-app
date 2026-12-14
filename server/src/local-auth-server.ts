@@ -3,6 +3,7 @@ import { checkCredentials } from "./auth-check.ts";
 import { handlePostingById, handlePostingsCollection } from "./job-postings.ts";
 import { showSignedInPage, signIn, signOut } from "./local-session.ts";
 import { handleHealth, startHttpsServer } from "./http-server.ts";
+import { handleWebAppRequest } from "./web-assets.ts";
 
 const browserExercise = new Map([
   ["/auth/check-form", { file: "auth-check-form.html", type: "text/html" }],
@@ -24,6 +25,9 @@ startHttpsServer((request, response) => {
       "X-Content-Type-Options": "nosniff",
     });
     response.end(readFileSync(new URL(asset.file, import.meta.url)));
+    return;
+  }
+  if (handleWebAppRequest(request, response)) {
     return;
   }
   if (path === "/auth/check") {

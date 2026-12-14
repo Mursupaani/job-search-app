@@ -102,6 +102,16 @@ export async function showSignedInPage(request: IncomingMessage, response: Serve
   }
 }
 
+function acceptsJson(request: IncomingMessage): boolean {
+  const accept = request.headers.accept;
+  if (!accept) {
+    return false;
+  }
+  return accept
+    .split(",")
+    .some((part) => part.split(";", 1)[0].trim().toLowerCase() === "application/json");
+}
+
 export async function signOut(request: IncomingMessage, response: ServerResponse): Promise<void> {
   response.setHeader("Cache-Control", "no-store");
   if (request.method !== "POST") {
@@ -134,8 +144,16 @@ export async function signOut(request: IncomingMessage, response: ServerResponse
     }
   }
 
+  const clearedCookie = `${cookieName}=; ${cookieAttributes}; Max-Age=0`;
+  if (acceptsJson(request)) {
+    response.writeHead(204, {
+      "Set-Cookie": clearedCookie,
+    }).end();
+    return;
+  }
+
   response.writeHead(303, {
     Location: "/auth/check-form",
-    "Set-Cookie": `${cookieName}=; ${cookieAttributes}; Max-Age=0`,
+    "Set-Cookie": clearedCookie,
   }).end();
 }

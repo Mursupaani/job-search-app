@@ -66,7 +66,7 @@ fi
 
 if [[ "$mode" == --auth-check || "$mode" == --browser-auth-check ]]; then
     run_sql < db/migrations/004_sessions.sql
-    test_image=$(docker build --quiet --target auth-check-tests server)
+    test_image=$(docker build --quiet --file server/Dockerfile --target auth-check-tests .)
     server_container=$(docker run --detach --rm --init --network "container:$container" \
         --env PGHOST=127.0.0.1 --env PGUSER=postgres --env PGDATABASE=job_search_test \
         --env HTTPS_HOST="$https_host" \
@@ -88,13 +88,13 @@ if [[ "$mode" == --auth-check || "$mode" == --browser-auth-check ]]; then
         docker cp "$server_container:/tmp/job-search-tls/cert.pem" "$cert_dir/cert.pem"
         docker exec "$server_container" node tests/fictional-account.ts
         printf 'Public certificate: %s\n' "$cert_dir/cert.pem"
-        printf 'Open in your browser after trusting the certificate: https://127.0.0.1:3000/auth/check-form\n'
+        printf 'Open in your browser after trusting the certificate: https://127.0.0.1:3000/\n'
         read -r -p "Press Enter to remove the exercise containers. "
     else
-        docker exec "$server_container" node --test tests/auth-check.test.ts tests/job-postings.test.ts
+        docker exec "$server_container" node --test tests/auth-check.test.ts tests/job-postings.test.ts tests/web-app.test.ts
     fi
 elif [[ "$mode" == --verify-password ]]; then
-    test_image=$(docker build --quiet --target password-tests server)
+    test_image=$(docker build --quiet --file server/Dockerfile --target password-tests .)
     # Share PostgreSQL's loopback interface without publishing a database port.
     docker run --rm --network "container:$container" \
         --env PGHOST=127.0.0.1 --env PGUSER=postgres --env PGDATABASE=job_search_test \

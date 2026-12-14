@@ -84,14 +84,28 @@ button) and expect **Sign in first.**
 
 The browser sends the session cookie on the next HTTPS request. PostgreSQL
 stores a hash of the token and a deadline 30 minutes from sign-in. Reloading
-does not extend the deadline. Clicking **Sign out** submits a same-origin
-`POST` to `/auth/sign-out`, sets `revoked_at` on the matching row in
-PostgreSQL, clears the `__Host-` cookie with `Max-Age=0`, and redirects back
-to `/auth/check-form` with `303 See Other`. The automated test checks both
-expiry and sign-out revocation (including replaying the old cookie after sign-out)
-and verifies that the rejected cookie receives `401 Unauthorized`. This exercise
-covers regular sign-in, a protected read-only page, and sign-out. Remember me
-and password reset are follow-up work.
+does not extend the deadline. Clicking **Sign out** on `/auth/signed-in` submits a same-origin `POST` to
+`/auth/sign-out`, sets `revoked_at` on the matching row in PostgreSQL, clears
+the `__Host-` cookie with `Max-Age=0`, and redirects back to `/auth/check-form`
+with `303 See Other` (or returns `204 No Content` when the request includes
+`Accept: application/json`, as used by the React shell at `/`). The automated
+test checks both expiry and sign-out revocation (including replaying the old
+cookie after sign-out) and verifies that the rejected cookie receives `401
+Unauthorized`. This exercise covers regular sign-in, a protected read-only
+page, and sign-out. Remember me and password reset are follow-up work.
+
+## Try the React browser shell
+
+Use the same browser exercise command and certificate trust steps above (`bash
+db/test-postgresql.sh --browser-auth-check`), then open
+`https://127.0.0.1:3000/` in your browser after trusting the printed
+certificate. On load, the React app checks the session via `GET /api/postings`
+and shows the sign-in form when signed out (`401`). Enter the printed fictional
+username (or email) and password and select **Sign in**. Reload the page to
+confirm the `__Host-` session cookie persists, then select **Sign out** (which
+sends `POST /auth/sign-out` with `Accept: application/json`, revokes the session
+in PostgreSQL, clears the cookie, and returns `204`) to return to the sign-in
+form.
 
 ## Save and reopen a posting over local HTTPS
 

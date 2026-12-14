@@ -99,11 +99,13 @@ function signOut(
   cookie?: string,
   requestOrigin: string | null = origin,
   secFetchSite?: string,
+  accept?: string,
 ) {
   const headers = new Headers();
   if (cookie) headers.set("Cookie", cookie);
   if (requestOrigin !== null) headers.set("Origin", requestOrigin);
   if (secFetchSite !== undefined) headers.set("Sec-Fetch-Site", secFetchSite);
+  if (accept !== undefined) headers.set("Accept", accept);
   return fetch(`${origin}/auth/sign-out`, {
     method: "POST",
     headers,
@@ -195,6 +197,36 @@ test("signing out revokes the session on the server and clears the cookie", asyn
 
   // Replaying the old session cookie must be rejected by the server.
   assert.equal((await signedInPage(tokenCookie)).status, 401);
+});
+
+test("sign-out returns 204 when the client accepts application/json", async () => {
+  const { username, password } = await getAccount();
+  const signedIn = await signIn(username, password);
+  assert.equal(signedIn.status, 204);
+  const setCookie = signedIn.headers.get("set-cookie");
+  assert.ok(setCookie);
+  const tokenCookie = setCookie.split(";", 1)[0];
+
+  const response = await signOut(tokenCookie, origin, "same-origin", "application/json");
+  assert.equal(response.status, 204);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.has("location"), false);
+  const clearedCookie = response.headers.get("set-cookie");
+  assert.ok(clearedCookie);
+  assert.match(clearedCookie, /^__Host-job-search-session=;/);
+  assert.match(clearedCookie, /; Path=\//);
+  assert.match(clearedCookie, /; Secure\b/);
+  assert.match(clearedCookie, /; HttpOnly\b/);
+  assert.match(clearedCookie, /; SameSite=Lax\b/);
+  assert.match(clearedCookie, /; Max-Age=0\b/);
+  assert.doesNotMatch(clearedCookie, /;\s*Domain=/i);
+
+  assert.equal((await signedInPage(tokenCookie)).status, 401);
+  const postingsResponse = await fetch(`${origin}/api/postings`, {
+    headers: { Cookie: tokenCookie },
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(postingsResponse.status, 401);
 });
 
 test("sign-out rejects cross-origin and non-same-origin requests without revoking the session", async () => {
