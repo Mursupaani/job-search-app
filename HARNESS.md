@@ -716,9 +716,10 @@ The later [Google Drive backup and restore procedure](docs/deferred-integrations
 
 #### Repository layout
 
-Use the following project convention for each service: keep application code
-in `src/`, tests in `tests/`, and package files and the Dockerfile at the
-service root. The current server layout is:
+Keep application code in `src/`, automated tests and their fixtures in
+`tests/`, and package files and the Dockerfile at the service root. Follow
+the [rules for runtime images](AGENTS.md#keep-tests-and-local-exercises-out-of-runtime-images)
+when packaging tests or local exercises. The current server layout is:
 
 ```text
 server/
