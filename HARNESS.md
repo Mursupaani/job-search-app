@@ -103,10 +103,11 @@ projects. The server provider, plan, location, and spending limits remain open.
 
 ### AI processing
 
-External AI processing, such as through the OpenAI API, is permitted for relevant
-career-profile information and job-posting text. Keep stored application records
-under the user's hosting control. Model selection and spending limits are
-defined in [section 8](#8-ai-usage-spending-and-data-protection).
+External AI processing through the Google Gemini API (Paid Tier) is permitted
+for relevant career-profile information and job-posting text. Keep stored
+application records under the user's hosting control. Model selection, Paid
+Tier requirements, and spending limits are defined in
+[section 8](#8-ai-usage-spending-and-data-protection).
 
 ### Current work boundary
 
@@ -511,17 +512,22 @@ account. Test with two reset links and an existing session.
 
 Status: shared AI connection, per-account usage tracking, encryption,
 AI data minimization, model settings, and monthly usage controls approved
-on 18 November 2026.
+on 18 November 2026; AI provider updated to the Google Gemini API (Paid Tier)
+on 14 December 2026.
 
 ### AI connection
 
-- Let the administrator configure one OpenAI project API key on the server.
-  All app accounts use this shared connection. OpenAI bills the project.
+- Let the administrator configure one Google Gemini API project key on the
+  server, backed by a billing-enabled **Paid Tier** project. All app accounts
+  use this shared connection. Google bills the project.
+- **Never use the Gemini API Free Tier with real CVs or other personal data.**
+  Free Tier prompts and responses may be used by Google to improve its
+  products. Require Paid Tier billing before handling real user data.
 - Store the key encrypted on the server. Keep it out of user-facing settings
   and logs. If the administrator has not configured the key, users can still
   add and read postings and track applications.
 
-### Data sent to OpenAI
+### Data sent to Gemini
 
 - Treat pasted postings, CV text, writing samples, and uploads as source
   material. Validate proposed facts, ratings, and evidence before use.
@@ -535,8 +541,8 @@ on 18 November 2026.
 - Extract text from CVs and cover letters on the app server. Keep the
   original files and the user's identifying details on the server. Remove
   names, email addresses, phone numbers, street addresses, personal links,
-  and other identifying details from user text before sending it to OpenAI.
-  Keep profile photos and account details out of all AI requests.
+  and other identifying details from user text before sending it to the Gemini
+  API. Keep profile photos and account details out of all AI requests.
 - If the app cannot prepare an excerpt without identifying details, ask the
   user for a clean excerpt before proceeding with the AI task.
 - Offer **Preview AI requests before sending**. When enabled, pause each
@@ -550,9 +556,13 @@ on 18 November 2026.
   content changes before sending, show the updated preview and require
   **Send** followed by **Confirm** again. Apply redaction even when previews
   are disabled.
-- Send Responses API requests with `store: false`. Explain that separate
-  abuse-monitoring logs can generally retain content for up to 30 days.
-  See [OpenAI data controls](https://developers.openai.com/api/docs/guides/your-data).
+- Send Gemini API requests with `store: false` and keep Google AI Studio
+  project request logging disabled so prompts and responses are not saved in
+  project logs. Explain that under Gemini API Paid Services terms, data is not
+  used for model training, while separate abuse-monitoring logs can retain
+  content for up to 55 days. See
+  [Gemini API Terms of Service](https://ai.google.dev/gemini-api/terms) and
+  [Gemini API pricing and data usage](https://ai.google.dev/gemini-api/docs/pricing).
 - Insert the user's selected name, contact details, links, and optional CV
   photo locally when rendering the application documents.
 
@@ -564,17 +574,19 @@ a restart before confirmation makes no provider call.
 ### Model selection
 
 - Use the shared project key on the server to list available models with
-  `GET /v1/models`. Filter the results to models the app supports for each task.
+  `GET /v1beta/models`. Filter the results to models the app supports for each
+  task.
 - In **AI settings**, let the user choose models separately for assessment
   and for drafting and cross-checking. Let the user choose the same model
-  for both. Use the selected model with `POST /v1/responses`.
+  for both. Use the selected model with
+  `POST /v1beta/models/{model}:generateContent`.
 
 ### Monthly AI limits
 
 - Attribute each AI request to the account that owns the work, including
   requests started by background jobs. Record input and output tokens
-  reported by the Responses API and the estimated cost for that request
-  when pricing is available.
+  reported by the Gemini API (including cached input and thinking tokens where
+  reported) and the estimated cost for that request when pricing is available.
 - Let each user set a monthly token limit in **AI settings**. Show their own
   tokens used, tokens remaining, estimated spending, and when the limit
   resets. Show the administrator a monthly usage and estimated cost
@@ -637,12 +649,12 @@ earlier in the billing month is unknown.
 ### Pricing and currency conversion
 
 - Keep an administrator-editable price table in the database for supported
-  models. Use [OpenAI's published rates](https://developers.openai.com/api/docs/pricing)
-  for input, cached input, and output. The administrator verifies the rates
-  weekly and before offering a new model. Apply rate changes to future
-  requests and preserve the estimates already recorded. Use the prices and
-  exchange rate recorded at the start of each request to estimate its cost
-  from the reported usage.
+  models. Use [Google's published Gemini API rates](https://ai.google.dev/gemini-api/docs/pricing)
+  for input, cached input, and output (including thinking tokens where billed).
+  The administrator verifies the rates weekly and before offering a new model.
+  Apply rate changes to future requests and preserve the estimates already
+  recorded. Use the prices and exchange rate recorded at the start of each
+  request to estimate its cost from the reported usage.
 - Show the date and time each selected model's prices were last updated in
   **AI settings**. If pricing is missing for any selected model, disable
   enabling the spending cap and identify the model that is missing prices.
@@ -663,7 +675,7 @@ earlier in the billing month is unknown.
   saved postings, CVs, cover letters, application records, replies, and backups.
 - For the fictional-data milestone, use encrypted storage for PostgreSQL
   and temporary document files. Encrypt backups separately. Encrypt the
-  shared OpenAI API key on the server with a key kept separately.
+  shared Gemini API key on the server with a key kept separately.
 - Before using real CVs or inviting another user, decide whether a copy of
   the database must be unreadable without a separate application key.
 - Keep encryption keys separate from the stored data. The server may decrypt
