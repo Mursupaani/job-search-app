@@ -69,7 +69,6 @@ if [[ "$mode" == --auth-check || "$mode" == --browser-auth-check ]]; then
     server_container=$(docker run --detach --rm --init --network "container:$container" \
         --env PGHOST=127.0.0.1 --env PGUSER=postgres --env PGDATABASE=job_search_test \
         --env HTTPS_HOST="$https_host" \
-        --env LOCAL_AUTH_CHECK=1 \
         --env NODE_EXTRA_CA_CERTS=/tmp/job-search-tls/cert.pem \
         "$test_image")
     for attempt in {1..30}; do

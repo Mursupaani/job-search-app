@@ -27,8 +27,9 @@ Run `docker compose down` when you finish to remove the container and its key.
 
 From the repository root, run `bash db/test-postgresql.sh --auth-check`. This
 starts a disposable PostgreSQL database and the same HTTPS server in an isolated
-container network with no published ports. The script enables `POST /auth/check`
-for that server and removes both containers afterward.
+container network with no published ports. The script starts the exercise
+entry point, which serves `POST /auth/check`, and removes both containers
+afterward. The default Compose image contains only the health server.
 
 The Node test client uses `NODE_EXTRA_CA_CERTS` to trust the public certificate
 generated for that run and verifies the server at `127.0.0.1`. The test generates

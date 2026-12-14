@@ -14,4 +14,4 @@ openssl req -x509 -newkey rsa:2048 -noenc -days 1 \
   -addext 'extendedKeyUsage=serverAuth' \
   -keyout "$HTTPS_KEY_FILE" -out "$HTTPS_CERT_FILE"
 
-exec node src/http-server.ts
+exec node "${1:-src/http-server.ts}"
