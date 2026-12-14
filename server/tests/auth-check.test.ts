@@ -1,9 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Client } from "pg";
 import { createFictionalAccount } from "./fictional-account.ts";
 
+const origin = "https://127.0.0.1:3000";
+
+let account: ReturnType<typeof createFictionalAccount> | undefined;
+function getAccount() {
+  return account ??= createFictionalAccount();
+}
+
 async function postCredentials(body: string) {
-  return fetch("https://127.0.0.1:3000/auth/check", {
+  return fetch(`${origin}/auth/check`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body,
@@ -12,16 +20,18 @@ async function postCredentials(body: string) {
 }
 
 test("serves the browser credential-check form in the local exercise", async () => {
-  const response = await fetch("https://127.0.0.1:3000/auth/check-form", {
+  const response = await fetch(`${origin}/auth/check-form`, {
     signal: AbortSignal.timeout(5000),
   });
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/);
-  assert.match(await response.text(), /<input[^>]+type="password"/);
+  const form = await response.text();
+  assert.match(form, /<input[^>]+type="password"/);
+  assert.match(form, /<button[^>]+>Sign in<\/button>/);
 });
 
 test("serves the browser script in the local exercise", async () => {
-  const response = await fetch("https://127.0.0.1:3000/auth/check-form.js", {
+  const response = await fetch(`${origin}/auth/check-form.js`, {
     signal: AbortSignal.timeout(5000),
   });
   assert.equal(response.status, 200);
@@ -29,13 +39,14 @@ test("serves the browser script in the local exercise", async () => {
 });
 
 test("checks fictional account credentials over HTTPS", async (t) => {
-  const { username, email, password } = await createFictionalAccount();
+  const { username, email, password } = await getAccount();
 
   await t.test("the username and differently capitalized email both verify", async () => {
     for (const identifier of [username, email.toLowerCase()]) {
       const response = await postCredentials(JSON.stringify({ identifier, password }));
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), { verified: true });
+      assert.equal(response.headers.has("set-cookie"), false);
     }
   });
 
@@ -64,4 +75,80 @@ test("checks fictional account credentials over HTTPS", async (t) => {
     }));
     assert.equal(response.status, 413);
   });
+});
+
+function signIn(identifier: string, password: string, requestOrigin: string | null = origin) {
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (requestOrigin !== null) headers.set("Origin", requestOrigin);
+  return fetch(`${origin}/auth/sign-in`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ identifier, password }),
+    signal: AbortSignal.timeout(5000),
+  });
+}
+
+function signedInPage(cookie?: string) {
+  return fetch(`${origin}/auth/signed-in`, {
+    headers: cookie ? { Cookie: cookie } : undefined,
+    signal: AbortSignal.timeout(5000),
+  });
+}
+
+test("the protected page requires a session", async () => {
+  assert.equal((await signedInPage()).status, 401);
+});
+
+test("sign-in requires credentials and a same-origin request", async () => {
+  const { username, password } = await getAccount();
+
+  for (const [identifier, attempt] of [
+    [username, `${password}-wrong`],
+    ["fictional-unknown", password],
+  ]) {
+    const response = await signIn(identifier, attempt);
+    assert.equal(response.status, 401);
+    assert.equal(response.headers.has("set-cookie"), false);
+  }
+
+  for (const requestOrigin of [null, "https://other.example.test"]) {
+    const response = await signIn(username, password, requestOrigin);
+    assert.equal(response.status, 403);
+    assert.equal(response.headers.has("set-cookie"), false);
+  }
+});
+
+test("a fictional account can open the protected page until the session expires", async () => {
+  const { email, username, password } = await getAccount();
+  const response = await signIn(email.toLowerCase(), password);
+  assert.equal(response.status, 204);
+  const cookie = response.headers.get("set-cookie");
+  assert.ok(cookie);
+  assert.match(cookie, /; Path=\//);
+  assert.match(cookie, /; Secure\b/);
+  assert.match(cookie, /; HttpOnly\b/);
+  assert.match(cookie, /; SameSite=Lax\b/);
+  assert.doesNotMatch(cookie, /;\s*(Max-Age|Expires|Domain)=/i);
+
+  const tokenCookie = cookie.split(";", 1)[0];
+  const page = await signedInPage(tokenCookie);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /<h1>Signed in<\/h1>/);
+
+  // Advance the stored deadline for this fictional account without waiting 30 minutes.
+  const client = new Client({ connectionTimeoutMillis: 5000 });
+  try {
+    await client.connect();
+    const expired = await client.query(
+      `UPDATE sessions SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second'
+       WHERE account_id = (SELECT id FROM accounts WHERE username = $1)
+         AND expires_at BETWEEN CURRENT_TIMESTAMP + INTERVAL '29 minutes'
+                            AND CURRENT_TIMESTAMP + INTERVAL '30 minutes'`,
+      [username],
+    );
+    assert.equal(expired.rowCount, 1, "the session should have a 30-minute deadline");
+  } finally {
+    await client.end();
+  }
+  assert.equal((await signedInPage(tokenCookie)).status, 401);
 });

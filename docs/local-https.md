@@ -68,3 +68,21 @@ password and an unknown username should show the same error.
 Remove the exercise certificate from the trust store you used when finished.
 Press Enter in the exercise terminal to remove the containers and temporary
 certificate file.
+
+## Try a regular sign-in session
+
+Use the same browser exercise command and certificate trust steps above. Before
+entering the fictional credentials, open
+`https://127.0.0.1:3000/auth/signed-in` in a new tab in a fresh browser session.
+Expect **Sign in first.** In the form tab, enter the printed fictional
+credentials and select **Sign in**. The browser opens the **Signed in** page.
+Use your browser's reload shortcut, such as Ctrl+R on Windows or Linux or
+Command+R on macOS. The page should still open. To repeat with a fresh session,
+remove the site's cookies or restart the exercise with new containers.
+
+The browser sends the session cookie on the next HTTPS request. PostgreSQL
+stores a hash of the token and a deadline 30 minutes from sign-in. Reloading
+does not extend the deadline. The automated test moves the fictional session's
+deadline into the past and verifies that the same cookie then receives
+`401 Unauthorized`. This exercise covers regular sign-in and a protected
+read-only page. Remember me, sign-out, and password reset are follow-up work.

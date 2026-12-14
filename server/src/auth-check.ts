@@ -15,6 +15,8 @@ function sendResult(response: ServerResponse, status: number, body: object): voi
 export async function checkCredentials(
   request: IncomingMessage,
   response: ServerResponse,
+  complete: (client: Client, accountId: number | null) => Promise<void> | void =
+    (_client, accountId) => sendResult(response, 200, { verified: accountId !== null }),
 ): Promise<void> {
   if (request.method !== "POST") {
     response.setHeader("Allow", "POST");
@@ -58,16 +60,15 @@ export async function checkCredentials(
     }
 
     const client = new Client({ connectionTimeoutMillis: 5000 });
-    let accountId: number | null;
     try {
       await client.connect();
-      accountId = await verifyAccountPassword(client, body.identifier, body.password);
+      const accountId = await verifyAccountPassword(client, body.identifier, body.password);
+      await complete(client, accountId);
     } finally {
       await client.end();
     }
-    sendResult(response, 200, { verified: accountId !== null });
   } catch {
-    if (!response.destroyed) {
+    if (!response.destroyed && !response.headersSent) {
       sendResult(response, 500, { error: "Could not check credentials" });
     }
   }

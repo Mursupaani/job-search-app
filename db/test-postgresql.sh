@@ -65,6 +65,7 @@ if [[ "$mode" == --verify-password || "$mode" == --auth-check || "$mode" == --br
 fi
 
 if [[ "$mode" == --auth-check || "$mode" == --browser-auth-check ]]; then
+    run_sql < db/migrations/004_sessions.sql
     test_image=$(docker build --quiet --target auth-check-tests server)
     server_container=$(docker run --detach --rm --init --network "container:$container" \
         --env PGHOST=127.0.0.1 --env PGUSER=postgres --env PGDATABASE=job_search_test \
