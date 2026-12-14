@@ -19,11 +19,27 @@ jobs:
           persist-credentials: false
       - name: Audit server dependencies
         run: |
+          node_image=$(awk '/^FROM node:/ { print $2; exit }' server/Dockerfile)
           docker run --rm \
             --mount "type=bind,source=$GITHUB_WORKSPACE/server,target=/app,readonly" \
             --workdir /app \
-            node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 \
+            "$node_image" \
             npm audit --package-lock-only
+      - name: Audit web dependencies
+        run: |
+          node_image=$(awk '/^FROM node:/ { print $2; exit }' server/Dockerfile)
+          docker run --rm \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/web,target=/web,readonly" \
+            --workdir /web \
+            "$node_image" \
+            npm audit --package-lock-only
+      - name: Typecheck server
+        run: |
+          test_image=$(docker build --quiet --file server/Dockerfile --target auth-check-tests .)
+          docker run --rm \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/server/tsconfig.json,target=/app/tsconfig.json,readonly" \
+            "$test_image" \
+            npm run typecheck
       - name: Test saving job postings in PostgreSQL
         run: bash db/test-postgresql.sh
       - name: Test verifying an account password in PostgreSQL
@@ -39,7 +55,7 @@ jobs:
             exit 1
           fi
           docker compose exec -T server sh -ec '
-            for path in tests src/local-auth-server.ts src/auth-check.ts src/auth-check-form.html src/auth-check-form.js src/local-session.ts src/job-postings.ts; do
+            for path in tests web-dist src/local-auth-server.ts src/auth-check.ts src/auth-check-form.html src/auth-check-form.js src/local-session.ts src/job-postings.ts src/web-assets.ts; do
               if test -e "$path"; then
                 echo "Test or exercise path found in the default server image: $path" >&2
                 exit 1
@@ -50,11 +66,17 @@ jobs:
           body=$(curl --fail --silent --show-error --cacert "$cert_dir/cert.pem" \
             https://127.0.0.1:3000/health)
           test "$body" = '{"status":"ok"}'
+          for web_path in / /assets/index.js; do
+            web_status=$(curl --silent --show-error --cacert "$cert_dir/cert.pem" \
+              --output /dev/null --write-out '%{http_code}' \
+              "https://127.0.0.1:3000${web_path}")
+            test "$web_status" = 404
+          done
           auth_status=$(curl --silent --show-error --cacert "$cert_dir/cert.pem" \
             --output /dev/null --write-out '%{http_code}' --request POST \
             https://127.0.0.1:3000/auth/check)
           test "$auth_status" = 404
-          for asset in check-form check-form.js signed-in; do
+          for asset in check-form check-form.js signed-in session; do
             asset_status=$(curl --silent --show-error --cacert "$cert_dir/cert.pem" \
               --output /dev/null --write-out '%{http_code}' \
               "https://127.0.0.1:3000/auth/$asset")

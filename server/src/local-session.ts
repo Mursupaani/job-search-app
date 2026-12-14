@@ -79,6 +79,26 @@ export async function signIn(request: IncomingMessage, response: ServerResponse)
   });
 }
 
+export async function getSessionStatus(request: IncomingMessage, response: ServerResponse): Promise<void> {
+  response.setHeader("Cache-Control", "no-store");
+  response.setHeader("X-Content-Type-Options", "nosniff");
+  if (request.method !== "GET") {
+    response.writeHead(405, { Allow: "GET" }).end();
+    return;
+  }
+
+  try {
+    const session = await runWithSession(request, async () => true);
+    response.writeHead(200, {
+      "Content-Type": "application/json",
+    }).end(JSON.stringify({ authenticated: session.authenticated }));
+  } catch {
+    response.writeHead(500, {
+      "Content-Type": "application/json",
+    }).end(JSON.stringify({ error: "Could not check the session." }));
+  }
+}
+
 export async function showSignedInPage(request: IncomingMessage, response: ServerResponse): Promise<void> {
   response.setHeader("Cache-Control", "no-store");
   if (request.method !== "GET") {
@@ -100,6 +120,16 @@ export async function showSignedInPage(request: IncomingMessage, response: Serve
   } catch {
     response.writeHead(500).end("Could not check the session.");
   }
+}
+
+function acceptsJson(request: IncomingMessage): boolean {
+  const accept = request.headers.accept;
+  if (!accept) {
+    return false;
+  }
+  return accept
+    .split(",")
+    .some((part) => part.split(";", 1)[0].trim().toLowerCase() === "application/json");
 }
 
 export async function signOut(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -134,8 +164,16 @@ export async function signOut(request: IncomingMessage, response: ServerResponse
     }
   }
 
+  const clearedCookie = `${cookieName}=; ${cookieAttributes}; Max-Age=0`;
+  if (acceptsJson(request)) {
+    response.writeHead(204, {
+      "Set-Cookie": clearedCookie,
+    }).end();
+    return;
+  }
+
   response.writeHead(303, {
     Location: "/auth/check-form",
-    "Set-Cookie": `${cookieName}=; ${cookieAttributes}; Max-Age=0`,
+    "Set-Cookie": clearedCookie,
   }).end();
 }

@@ -1,0 +1,101 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  line-height: 1.5;
+  color: #17202a;
+  background-color: #f6f8fa;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 1.5rem;
+}
+
+.app-shell {
+  max-width: 32rem;
+  margin: 3rem auto;
+  padding: 2rem;
+  background-color: #ffffff;
+  border: 1px solid #d0d7de;
+  border-radius: 8px;
+}
+
+.app-shell h1 {
+  margin: 0 0 1.25rem;
+  font-size: 1.5rem;
+}
+
+.auth-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.field label {
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.field input {
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  font: inherit;
+  border: 1px solid #afb8c1;
+  border-radius: 6px;
+}
+
+.field input:focus {
+  outline: 2px solid #0969da;
+  outline-offset: 1px;
+}
+
+.primary-button,
+.secondary-button {
+  justify-self: start;
+  padding: 0.55rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.primary-button {
+  color: #ffffff;
+  background-color: #0969da;
+  border: 1px solid #0969da;
+}
+
+.secondary-button {
+  color: #17202a;
+  background-color: #f6f8fa;
+  border: 1px solid #d0d7de;
+}
+
+.primary-button:disabled,
+.secondary-button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.signed-in-panel {
+  display: grid;
+  gap: 1rem;
+}
+
+.signed-in-panel p {
+  margin: 0;
+}
+
+.status-message {
+  min-height: 1.5rem;
+  margin: 0;
+  color: #424a53;
+}

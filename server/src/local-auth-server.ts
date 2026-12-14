@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { checkCredentials } from "./auth-check.ts";
 import { handlePostingById, handlePostingsCollection } from "./job-postings.ts";
-import { showSignedInPage, signIn, signOut } from "./local-session.ts";
+import { getSessionStatus, showSignedInPage, signIn, signOut } from "./local-session.ts";
 import { handleHealth, startHttpsServer } from "./http-server.ts";
+import { handleWebAppRequest } from "./web-assets.ts";
 
 const browserExercise = new Map([
   ["/auth/check-form", { file: "auth-check-form.html", type: "text/html" }],
@@ -26,6 +27,9 @@ startHttpsServer((request, response) => {
     response.end(readFileSync(new URL(asset.file, import.meta.url)));
     return;
   }
+  if (handleWebAppRequest(request, response)) {
+    return;
+  }
   if (path === "/auth/check") {
     void checkCredentials(request, response);
     return;
@@ -41,6 +45,10 @@ startHttpsServer((request, response) => {
   }
   if (path === "/auth/signed-in") {
     void showSignedInPage(request, response);
+    return;
+  }
+  if (path === "/auth/session") {
+    void getSessionStatus(request, response);
     return;
   }
   if (path === "/api/postings") {
