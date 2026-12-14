@@ -155,7 +155,7 @@ label in the app.
 | Table | One row represents | Fields and relationships |
 | --- | --- | --- |
 | `background_jobs` | A queued task | Owner, task type, related posting when applicable, input evidence used to check freshness, queue time, and status. |
-| `ai_requests` | An attempt to call OpenAI | Random attempt ID, account, originating job when applicable, model, reservation and reported usage, prices and exchange rate at request start when applicable, and estimated cost. A job can make multiple requests. |
+| `ai_requests` | An attempt to call the Gemini API | Random attempt ID, account, originating job when applicable, model, reservation and reported usage, prices and exchange rate at request start when applicable, and estimated cost. A job can make multiple requests. |
 | `model_prices` | A supported model's pricing | Input, cached input, and output rates, with the date and time they were last verified. Updates apply to future requests. |
 | `exchange_rates` | A published ECB rate | Publication date and US dollars per euro. Save the rate used for a converted estimate so the calculation can be reproduced. |
 | `account_ai_settings` | An account's AI settings | Model choices, monthly token limit, and optional monthly spending cap and currency. |
