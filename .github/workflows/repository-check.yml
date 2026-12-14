@@ -39,7 +39,7 @@ jobs:
             exit 1
           fi
           docker compose exec -T server sh -ec '
-            for path in tests src/local-auth-server.ts src/auth-check.ts src/auth-check-form.html src/auth-check-form.js src/local-session.ts; do
+            for path in tests src/local-auth-server.ts src/auth-check.ts src/auth-check-form.html src/auth-check-form.js src/local-session.ts src/job-postings.ts; do
               if test -e "$path"; then
                 echo "Test or exercise path found in the default server image: $path" >&2
                 exit 1
@@ -66,3 +66,13 @@ jobs:
               "https://127.0.0.1:3000/auth/$action")
             test "$action_status" = 404
           done
+          for posting_path in /api/postings /api/postings/1; do
+            posting_get_status=$(curl --silent --show-error --cacert "$cert_dir/cert.pem" \
+              --output /dev/null --write-out '%{http_code}' \
+              "https://127.0.0.1:3000${posting_path}")
+            test "$posting_get_status" = 404
+          done
+          posting_post_status=$(curl --silent --show-error --cacert "$cert_dir/cert.pem" \
+            --output /dev/null --write-out '%{http_code}' --request POST \
+            https://127.0.0.1:3000/api/postings)
+          test "$posting_post_status" = 404

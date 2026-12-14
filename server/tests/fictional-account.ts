@@ -2,9 +2,10 @@ import { randomBytes } from "node:crypto";
 import { Client } from "pg";
 import { hashPassword } from "../src/account-password.ts";
 
-export async function createFictionalAccount() {
-  const username = "fictional-pilot";
-  const email = "Fictional.Pilot@Example.test";
+export async function createFictionalAccount(
+  username = "fictional-pilot",
+  email = "Fictional.Pilot@Example.test",
+) {
   const password = randomBytes(24).toString("base64url");
   const client = new Client({ connectionTimeoutMillis: 5000 });
   try {

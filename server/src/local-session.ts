@@ -11,7 +11,7 @@ function hashToken(token: string): Buffer {
   return createHash("sha256").update(token).digest();
 }
 
-function isSameOriginRequest(request: IncomingMessage): boolean {
+export function isSameOriginRequest(request: IncomingMessage): boolean {
   const secFetchSite = request.headers["sec-fetch-site"];
   if (secFetchSite !== undefined && secFetchSite !== "same-origin") {
     return false;
@@ -19,12 +19,39 @@ function isSameOriginRequest(request: IncomingMessage): boolean {
   return request.headers.origin === origin;
 }
 
-function readSessionToken(request: IncomingMessage): string | null {
+export function readSessionToken(request: IncomingMessage): string | null {
   const cookie = request.headers.cookie?.split(";")
     .map((part) => part.trim())
     .find((part) => part.startsWith(`${cookieName}=`));
   const token = cookie?.slice(cookieName.length + 1);
   return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
+}
+
+export async function runWithSession<T>(
+  request: IncomingMessage,
+  action: (client: Client, accountId: number) => Promise<T>,
+): Promise<{ authenticated: true; result: T } | { authenticated: false }> {
+  const token = readSessionToken(request);
+  if (!token) {
+    return { authenticated: false };
+  }
+
+  const client = new Client({ connectionTimeoutMillis: 5000 });
+  try {
+    await client.connect();
+    const session = await client.query<{ account_id: number }>(
+      `SELECT account_id FROM sessions
+       WHERE token_hash = $1 AND expires_at > CURRENT_TIMESTAMP AND revoked_at IS NULL`,
+      [hashToken(token)],
+    );
+    const row = session.rows[0];
+    if (!row) {
+      return { authenticated: false };
+    }
+    return { authenticated: true, result: await action(client, row.account_id) };
+  } finally {
+    await client.end();
+  }
 }
 
 export async function signIn(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -59,28 +86,9 @@ export async function showSignedInPage(request: IncomingMessage, response: Serve
     return;
   }
 
-  const token = readSessionToken(request);
-  if (!token) {
-    response.writeHead(401).end("Sign in first.");
-    return;
-  }
-
-  const client = new Client({ connectionTimeoutMillis: 5000 });
   try {
-    let active: boolean;
-    try {
-      await client.connect();
-      const session = await client.query(
-        `SELECT 1 FROM sessions
-         WHERE token_hash = $1 AND expires_at > CURRENT_TIMESTAMP AND revoked_at IS NULL`,
-        [hashToken(token)],
-      );
-      active = session.rowCount === 1;
-    } finally {
-      await client.end();
-    }
-
-    if (!active) {
+    const session = await runWithSession(request, async () => true);
+    if (!session.authenticated) {
       response.writeHead(401).end("Sign in first.");
       return;
     }
