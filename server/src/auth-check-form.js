@@ -11,7 +11,7 @@ form.addEventListener("submit", async (event) => {
   password.value = "";
 
   try {
-    const response = await fetch(form.action, {
+    const response = await fetch("/auth/check", {
       method: "POST",
       mode: "same-origin",
       redirect: "error",
