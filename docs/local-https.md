@@ -39,7 +39,7 @@ an unknown identifier, and rejection of malformed or oversized bodies.
 The endpoint returns `200` with `{"verified":true}` or `{"verified":false}` for
 a completed credential check. A successful response is a one-request result.
 
-## Try the credential-check form in Brave
+## Try the credential-check form in a browser
 
 Run this from the repository root with Docker running. Stop the default
 Compose server first if it already occupies port 3000.
@@ -55,11 +55,11 @@ on the containers' shared loopback.
 On macOS, import the exact public certificate printed by the script into
 your login keychain. In Keychain Access, open that certificate and set its
 **Secure Sockets Layer (SSL)** trust to **Always Trust**. This applies to
-the certificate from this run. [Apple's Keychain Access guide](https://support.apple.com/guide/keychain-access/kyca11871/mac)
-and [Brave's TLS policy](https://github.com/brave/brave-browser/wiki/TLS-Policy)
-describe how local trust is configured and used.
+the certificate from this run. See
+[Apple's Keychain Access guide](https://support.apple.com/guide/keychain-access/kyca11871/mac)
+for details on certificate trust settings.
 
-Open `https://127.0.0.1:3000/auth/check-form` in Brave. If Brave displays a
+Open `https://127.0.0.1:3000/auth/check-form` in your browser. If it displays a
 certificate warning, stop before entering credentials. With a trusted
 connection, try the fictional username and a lowercased email with the
 printed password. Both should show **Credentials verified.** A wrong

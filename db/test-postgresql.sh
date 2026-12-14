@@ -88,7 +88,7 @@ if [[ "$mode" == --auth-check || "$mode" == --browser-auth-check ]]; then
         docker cp "$server_container:/tmp/job-search-tls/cert.pem" "$cert_dir/cert.pem"
         docker exec "$server_container" node tests/fictional-account.ts
         printf 'Public certificate: %s\n' "$cert_dir/cert.pem"
-        printf 'Open in Brave after trusting the certificate: https://127.0.0.1:3000/auth/check-form\n'
+        printf 'Open in your browser after trusting the certificate: https://127.0.0.1:3000/auth/check-form\n'
         read -r -p "Press Enter to remove the exercise containers. "
     else
         docker exec "$server_container" node --test tests/auth-check.test.ts
