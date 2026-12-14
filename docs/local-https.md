@@ -52,12 +52,11 @@ The script prints the public certificate path and a disposable account. Leave
 the terminal running. The app binds to host loopback and PostgreSQL listens
 on the containers' shared loopback.
 
-On macOS, import the exact public certificate printed by the script into
-your login keychain. In Keychain Access, open that certificate and set its
-**Secure Sockets Layer (SSL)** trust to **Always Trust**. This applies to
-the certificate from this run. See
-[Apple's Keychain Access guide](https://support.apple.com/guide/keychain-access/kyca11871/mac)
-for details on certificate trust settings.
+Trust the exact public certificate printed by the script for HTTPS. If your
+browser supports importing this certificate into its own trust store, use
+that. Otherwise, use the operating system trust store your browser reads.
+On macOS, one option is to set SSL trust for this certificate in your login
+keychain. See [Apple's certificate trust guide](https://support.apple.com/guide/keychain-access/kyca11871/mac).
 
 Open `https://127.0.0.1:3000/auth/check-form` in your browser. If it displays a
 certificate warning, stop before entering credentials. With a trusted
@@ -65,6 +64,6 @@ connection, try the fictional username and a lowercased email with the
 printed password. Both should show **Credentials verified.** A wrong
 password and an unknown username should show the same error.
 
-Remove the exercise certificate from your login keychain when finished.
+Remove the exercise certificate from the trust store you used when finished.
 Press Enter in the exercise terminal to remove the containers and temporary
 certificate file.
