@@ -26,10 +26,18 @@ Run `docker compose down` when you finish to remove the container and its key.
 ## Check fictional credentials
 
 From the repository root, run `bash db/test-postgresql.sh --auth-check`. This
-starts a disposable PostgreSQL database and the same HTTPS server in an isolated
-container network with no published ports. The script starts the exercise
-entry point, which serves `POST /auth/check`, and removes both containers
-afterward. The default Compose image contains only the health server.
+starts a disposable PostgreSQL database and the `auth-check-tests` image in an
+isolated container network with no published ports. The script starts the
+exercise entry point, which serves `POST /auth/check` alongside the product
+routes, and removes both containers afterward. The default Compose image
+(`local-https`) contains only the health server.
+
+To verify the slim product runtime image (`app`) itself, run
+`bash db/test-postgresql.sh --app-check`. It starts `app` (`src/app-server.ts`,
+built with `npm ci --omit=dev` and `web-dist/`) without test or exercise files,
+checks that exercise routes (`/auth/check`, `/auth/check-form`,
+`/auth/check-form.js`, `/auth/signed-in`) return `404`, and runs tests from a
+separate `app-tests` container.
 
 The Node test client uses `NODE_EXTRA_CA_CERTS` to trust the public certificate
 generated for that run and verifies the server at `127.0.0.1`. The test generates
@@ -49,9 +57,11 @@ Compose server first if it already occupies port 3000.
 bash db/test-postgresql.sh --browser-auth-check
 ```
 
-The script prints the public certificate path and a disposable account. Leave
-the terminal running. The app binds to host loopback and PostgreSQL listens
-on the containers' shared loopback.
+The script runs the dedicated `local-exercise` image (layered over `app` with
+no automated test files), seeds a disposable account via
+`exercise/fictional-account.ts`, and prints the public certificate path and
+credentials. Leave the terminal running. The app binds to host loopback and
+PostgreSQL listens on the containers' shared loopback.
 
 Trust the exact public certificate printed by the script for HTTPS. If your
 browser supports importing this certificate into its own trust store, use
@@ -87,7 +97,8 @@ stores a hash of the token and a deadline 30 minutes from sign-in. Reloading
 does not extend the deadline. Clicking **Sign out** on `/auth/signed-in` submits a same-origin `POST` to
 `/auth/sign-out`, sets `revoked_at` on the matching row in PostgreSQL, clears
 the `__Host-` cookie with `Max-Age=0`, and redirects back to `/auth/check-form`
-with `303 See Other` (or returns `204 No Content` when the request includes
+with `303 See Other` in `local-exercise` (or `/` in the product `app` target,
+and returns `204 No Content` in both when the request includes
 `Accept: application/json`, as used by the React shell at `/`). The automated
 test checks both expiry and sign-out revocation (including replaying the old
 cookie after sign-out) and verifies that the rejected cookie receives `401
@@ -121,7 +132,8 @@ trusting the printed certificate:
 
 ## Save and reopen a posting over local HTTPS
 
-The exercise entry point also exposes authenticated job-posting routes backed by
+The product `app` entry point (`src/app-server.ts`, also included in
+`local-exercise`) exposes authenticated job-posting routes backed by
 the `job_postings` table:
 
 - `POST /api/postings` accepts JSON `{ "originalText": "...", "sourceUrl": "https://..." }`
