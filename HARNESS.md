@@ -756,28 +756,50 @@ server/
 ```
 
 Keep database migrations and database-level tests in `db/`, supporting
-documentation in `docs/`, and CI workflows in `.github/workflows/`. Create
+documentation in `docs/` (with durable Architecture Decision Records in
+`docs/adr/` when needed), and CI workflows in `.github/workflows/`. Create
 new service directories when their implementation is needed.
 
 ### GitHub issues, review, and delivery
 
-- Work on one active GitHub issue at a time. The coding agent creates the
-  issues, develops on a `dev/**` branch, and uses the built-in GitHub Actions
-  bot to open pull requests. The user reviews with their existing account. Each
-  issue describes the expected behavior, how to verify it, and what the user
-  will learn about the stack.
+- **Design-first for new subsystems and contracts:** Before implementing an
+  issue that introduces a new subsystem, schema or API contract, or security
+  boundary, agree on a short **Design Note / ADR** covering the data model,
+  interface contract, security and failure modes, trade-offs, and acceptance
+  criteria. Record durable architectural decisions in `docs/adr/` (e.g.,
+  `docs/adr/NNNN-short-title.md`). Skip design notes for small routine tweaks.
+- **Cohesive slices, separate high-risk PRs:** Work on one active GitHub issue
+  at a time on a `dev/**` branch, and use the built-in GitHub Actions bot to
+  open pull requests so the user reviews with their existing account. Batch
+  familiar UI or wiring into cohesive vertical slices rather than micro-PRs,
+  but keep **Tier 1** security, schema, runtime-packaging, and workflow
+  changes in their own small PRs so high-risk diffs never hide inside large
+  feature changes. Each issue describes the expected behavior, how to verify
+  it, and any architectural concepts involved.
 - Follow the [standards and best-practices check](AGENTS.md#before-starting-work-or-making-recommendations)
   before starting work on any issue or recommending a workflow or dependency.
 - Link every PR to the GitHub issue it addresses in the PR description.
-- Require passing CI, an independent fresh-context agent review, and human
-  approval on the latest revision before merging. After CI passes on the commit
-  being presented, the coding agent runs a fresh-context, read-only review
-  subagent using the `pr-review` skill and posts its concise review summary
-  (with the reviewed commit SHA and verdict) on the PR.
-- When CI and the fresh-context review both pass, the coding agent asks the
-  user for a formal **Approve** review on GitHub. Each new commit requires
-  passing CI, a fresh review on that commit, and a fresh user approval before
-  merge.
+- **Risk-tiered PR review (NIST SP 800-218 SSDF PW.7):** Require passing CI, an
+  independent fresh-context `pr-review` subagent pass on the latest commit,
+  and a formal human **Approve** review on GitHub before merging, with human
+  inspection depth matched to risk:
+  - **Tier 1 (High-risk — human code review required):** authentication and
+    sessions, database migrations and account isolation, AI data redaction,
+    spending caps, and provider calls, upload/preview sandboxing,
+    Docker/runtime packaging, and edits to `AGENTS.md`, `.agents/skills/`, or
+    `.github/workflows/`.
+  - **Tier 2 (Standard — behavior and design-fit sign-off only):** routine UI
+    views, non-security plumbing, refactors, test additions, and supporting
+    documentation. Verified via green CI, automated security and secret checks,
+    fresh-context `pr-review`, and observable behavior proof (test output,
+    screenshot, or a quick local check); the user approves on GitHub without
+    line-by-line diff reading.
+  - After CI passes on the commit being presented, the coding agent runs a
+    fresh-context, read-only review subagent using the `pr-review` skill and
+    posts its concise review summary (including the reviewed commit SHA,
+    verified tier, and verdict) on the PR before asking for human approval. Each
+    new commit requires passing CI, a fresh review on that commit, and a fresh
+    user approval before merge.
 - During CI setup, use a small PR to verify that the bot can open a PR, the user
   can approve it, and GitHub enforces the required CI checks and human approval
   in the public repository. If GitHub asks the user to select **Approve
@@ -791,19 +813,10 @@ new service directories when their implementation is needed.
   build for deployment and connect deployment when the hosting target is ready.
   Explain CI and CD during implementation by walking through the first pipeline
   run and how to verify the deployed version.
-- Make learning full-stack development a project goal. Walk through the code
-  and show how to exercise each change locally when presenting its PR for review.
-
-  I’m learning full-stack development. Keep each issue focused on one small
-  behavior that I can run, inspect, and explain myself. Before starting, tell me
-  what I’ll learn, what we’ll build, and how I’ll see that it works. If
-  understanding the change requires several unfamiliar concepts, propose a
-  smaller first step.
-
-  During the walkthrough, start with the simplest working example, then show how
-  the pieces fit together. Explain new tools and terms when we first use them.
-  Give me a small change I can make or a result I can predict to check my
-  understanding. Wait for me to say I’m ready before moving to the next issue.
+- **Architecture-first learning:** Focus full-stack learning upfront during
+  design/ADR discussions and when introducing a new stack layer. Keep deep
+  line-by-line code walkthroughs **opt-in** when the user asks, rather than
+  required on every PR.
 
 ### First build milestone
 
