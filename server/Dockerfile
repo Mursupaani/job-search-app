@@ -32,19 +32,10 @@ COPY server/src/account-password.ts server/src/app-server.ts server/src/auth-che
 COPY --from=web-build /web/dist ./web-dist/
 CMD ["sh", "./start-local-https.sh", "src/app-server.ts"]
 
-FROM app AS local-exercise
-COPY server/src/local-auth-server.ts server/src/auth-check-form.html server/src/auth-check-form.js ./src/
-COPY server/tests/fictional-account.ts ./exercise/fictional-account.ts
-CMD ["sh", "./start-local-https.sh", "src/local-auth-server.ts"]
-
 FROM server-runtime-deps AS app-tests
 COPY server/src/account-password.ts ./src/
 COPY server/tests/app-server.test.ts server/tests/fictional-account.ts server/tests/job-postings.test.ts server/tests/web-app.test.ts ./tests/
 USER node
-
-FROM local-exercise AS auth-check-tests
-COPY server/tests/auth-check.test.ts server/tests/fictional-account.ts server/tests/job-postings.test.ts server/tests/web-app.test.ts ./tests/
-CMD ["sh", "./start-local-https.sh", "src/local-auth-server.ts"]
 
 FROM server-runtime-deps AS password-tests
 COPY server/src/account-password.ts ./src/

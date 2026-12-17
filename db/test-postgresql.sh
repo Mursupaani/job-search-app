@@ -1,7 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if (( $# > 1 )); then
+    printf 'Usage: %s [--verify-password | --app-check | --browser-app]\n' "$0" >&2
+    exit 1
+fi
 mode=${1:-}
+case "$mode" in
+    ""|--verify-password|--app-check|--browser-app) ;;
+    *)
+        printf 'Usage: %s [--verify-password | --app-check | --browser-app]\n' "$0" >&2
+        exit 1
+        ;;
+esac
+
 container=""
 server_container=""
 browser_network=""
@@ -25,7 +37,7 @@ trap cleanup EXIT
 
 network_args=(--network none)
 https_host=127.0.0.1
-if [[ "$mode" == --browser-auth-check ]]; then
+if [[ "$mode" == --browser-app ]]; then
     cert_dir=$(mktemp -d)
     browser_network=$(docker network create "job-search-${cert_dir##*/}")
     # Publish only HTTPS. PostgreSQL listens on the shared container loopback.
@@ -59,19 +71,14 @@ run_sql() {
 }
 
 run_sql < db/migrations/001_accounts_and_job_postings.sql
-if [[ "$mode" == --verify-password || "$mode" == --auth-check || "$mode" == --browser-auth-check || "$mode" == --app-check ]]; then
+if [[ "$mode" == --verify-password || "$mode" == --browser-app || "$mode" == --app-check ]]; then
     run_sql < db/migrations/002_account_passwords.sql
     run_sql < db/migrations/003_account_sign_in_email.sql
 fi
 
-if [[ "$mode" == --auth-check || "$mode" == --browser-auth-check || "$mode" == --app-check ]]; then
+if [[ "$mode" == --browser-app || "$mode" == --app-check ]]; then
     run_sql < db/migrations/004_sessions.sql
-    case "$mode" in
-        --app-check) server_target=app ;;
-        --browser-auth-check) server_target=local-exercise ;;
-        --auth-check) server_target=auth-check-tests ;;
-    esac
-    server_image=$(docker build --quiet --file server/Dockerfile --target "$server_target" .)
+    server_image=$(docker build --quiet --file server/Dockerfile --target app .)
     server_container=$(docker run --detach --rm --init --network "container:$container" \
         --env PGHOST=127.0.0.1 --env PGUSER=postgres --env PGDATABASE=job_search_test \
         --env HTTPS_HOST="$https_host" \
@@ -114,14 +121,16 @@ if [[ "$mode" == --auth-check || "$mode" == --browser-auth-check || "$mode" == -
             --env NODE_EXTRA_CA_CERTS=/tmp/app-cert.pem \
             "$test_image" \
             node --test tests/app-server.test.ts tests/job-postings.test.ts tests/web-app.test.ts
-    elif [[ "$mode" == --browser-auth-check ]]; then
+    else
         docker cp "$server_container:/tmp/job-search-tls/cert.pem" "$cert_dir/cert.pem"
-        docker exec "$server_container" node exercise/fictional-account.ts
+        seed_image=$(docker build --quiet --file server/Dockerfile --target app-tests .)
+        docker run --rm --network "container:$container" \
+            --env PGHOST=127.0.0.1 --env PGUSER=postgres --env PGDATABASE=job_search_test \
+            "$seed_image" \
+            node tests/fictional-account.ts
         printf 'Public certificate: %s\n' "$cert_dir/cert.pem"
         printf 'Open in your browser after trusting the certificate: https://127.0.0.1:3000/\n'
-        read -r -p "Press Enter to remove the exercise containers. "
-    else
-        docker exec "$server_container" node --test tests/auth-check.test.ts tests/job-postings.test.ts tests/web-app.test.ts
+        read -r -p "Press Enter to remove the local app containers. "
     fi
 elif [[ "$mode" == --verify-password ]]; then
     test_image=$(docker build --quiet --file server/Dockerfile --target password-tests .)
