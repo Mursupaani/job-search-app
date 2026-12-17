@@ -17,7 +17,7 @@ export type GetPostingResult =
   | { status: "not-found" }
   | { status: "unauthenticated" };
 
-async function readErrorMessage(response: Response, fallback: string): Promise<string> {
+export async function readErrorMessage(response: Response, fallback: string): Promise<string> {
   try {
     const data: unknown = await response.json();
     if (
