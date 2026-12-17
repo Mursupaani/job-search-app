@@ -90,9 +90,10 @@ In every PR body:
   `blob` URLs or plain backticked repository-relative paths—never relative
   Markdown links (`[doc](docs/...)`), which GitHub resolves under `/pull/` and
   turns into 404s.
-- Include **Breaking / workflow impact** (1–2 bullets) whenever the PR changes
-  local setup, required `.env` variables, Docker/Compose targets, CLI commands,
-  or TLS/auth flows (omit when there is none).
+- Include **Breaking / workflow impact** as a short bullet list (one concise
+  bullet per distinct impact) whenever the PR changes local setup, required
+  `.env` variables, Docker/Compose targets, CLI commands, or TLS/auth flows
+  (omit when there is none).
 - Include **Behavior proof** summarizing the CI or local evidence that verifies
   observable behavior.
 - Include **Design choices / deviations** focused on architectural rationale,
