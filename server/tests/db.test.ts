@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { closePool, createPool, defaultPoolConfig, getPool } from "../src/db.ts";
+import { closePool, createPool, defaultPoolConfig, getPool, withTransaction } from "../src/db.ts";
 
 test("defaultPoolConfig sets bounded connection, idle, and query timeouts", () => {
   assert.equal(defaultPoolConfig.max, 10);
@@ -63,4 +63,30 @@ test("getPool returns a shared singleton and closePool resets it idempotently", 
   assert.notEqual(third, first);
   const afterReset = await third.query<{ ok: number }>("SELECT 2 AS ok");
   assert.equal(afterReset.rows[0]?.ok, 2);
+});
+
+test("withTransaction commits on success and rolls back atomically on error", async (t) => {
+  const pool = createPool();
+  await pool.query("CREATE TABLE IF NOT EXISTS tx_probe (id integer PRIMARY KEY)");
+  t.after(async () => {
+    await pool.query("DROP TABLE IF EXISTS tx_probe");
+    await pool.end();
+  });
+
+  const committed = await withTransaction(async (client) => {
+    await client.query("INSERT INTO tx_probe (id) VALUES ($1)", [1]);
+    return "committed";
+  }, pool);
+  assert.equal(committed, "committed");
+
+  await assert.rejects(
+    withTransaction(async (client) => {
+      await client.query("INSERT INTO tx_probe (id) VALUES ($1)", [2]);
+      throw new Error("Simulated mid-transaction failure");
+    }, pool),
+    /Simulated mid-transaction failure/,
+  );
+
+  const { rows } = await pool.query<{ id: number }>("SELECT id FROM tx_probe ORDER BY id ASC");
+  assert.deepEqual(rows, [{ id: 1 }]);
 });

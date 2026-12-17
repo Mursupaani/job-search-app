@@ -52,3 +52,27 @@ export async function closePool(): Promise<void> {
     await pool.end();
   }
 }
+
+/** Runs a callback inside one PostgreSQL transaction on a checked-out PoolClient. */
+export async function withTransaction<T>(
+  fn: (client: QueryExecutor) => Promise<T>,
+  pool: Pool = getPool(),
+): Promise<T> {
+  const client = await pool.connect();
+  let releaseError: Error | boolean | undefined;
+  try {
+    await client.query("BEGIN");
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch (rollbackError) {
+      releaseError = rollbackError instanceof Error ? rollbackError : true;
+    }
+    throw error;
+  } finally {
+    client.release(releaseError);
+  }
+}

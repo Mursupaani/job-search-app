@@ -1,10 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { isJsonContentType, parseHttpUrl, parsePositiveIntId, readJsonBody } from "./http-request.ts";
 import { logServerError, sendJson } from "./http-response.ts";
 import { isSameOriginRequest, readSessionToken, runWithSession } from "./local-session.ts";
-
-const maxBodyBytes = 65536;
-const maxSourceUrlLength = 2048;
-const maxPostingId = 2_147_483_647;
 
 interface PostingRow {
   id: number;
@@ -20,10 +17,6 @@ interface SavedPosting {
   createdAt: string;
 }
 
-type JsonBodyResult =
-  | { ok: true; body: unknown }
-  | { ok: false; status: 400 | 413; error: string };
-
 type PostingInputResult =
   | { ok: true; originalText: string; sourceUrl: string | null }
   | { ok: false; error: string };
@@ -35,34 +28,6 @@ function formatPosting(row: PostingRow): SavedPosting {
     sourceUrl: row.source_url,
     createdAt: row.created_at.toISOString(),
   };
-}
-
-/** Parses a positive 32-bit PostgreSQL integer ID; returns null so invalid IDs map uniformly to 404. */
-function parsePostingId(rawId: string): number | null {
-  if (!/^[1-9]\d*$/.test(rawId)) {
-    return null;
-  }
-  const id = Number(rawId);
-  return Number.isSafeInteger(id) && id <= maxPostingId ? id : null;
-}
-
-async function readJsonBody(request: IncomingMessage): Promise<JsonBodyResult> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    size += chunk.length;
-    if (size > maxBodyBytes) {
-      return { ok: false, status: 413, error: "Request body is too large" };
-    }
-    chunks.push(chunk);
-  }
-
-  try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
-    return { ok: true, body: JSON.parse(text) as unknown };
-  } catch {
-    return { ok: false, status: 400, error: "Invalid JSON" };
-  }
 }
 
 function parsePostingInput(body: unknown): PostingInputResult {
@@ -82,30 +47,12 @@ function parsePostingInput(body: unknown): PostingInputResult {
   }
 
   const rawUrl = Object.hasOwn(record, "sourceUrl") ? record.sourceUrl : undefined;
-  let sourceUrl: string | null = null;
-  if (rawUrl !== undefined && rawUrl !== null) {
-    if (typeof rawUrl !== "string" || /[\u0000-\u001F\u007F]/.test(rawUrl)) {
-      return { ok: false, error: "Invalid sourceUrl" };
-    }
-    const trimmed = rawUrl.trim();
-    if (trimmed !== "") {
-      if (trimmed.length > maxSourceUrlLength) {
-        return { ok: false, error: "sourceUrl is too long" };
-      }
-      let parsed: URL;
-      try {
-        parsed = new URL(trimmed);
-      } catch {
-        return { ok: false, error: "Invalid sourceUrl" };
-      }
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        return { ok: false, error: "sourceUrl must use http or https" };
-      }
-      sourceUrl = trimmed;
-    }
+  const parsedUrl = parseHttpUrl(rawUrl, "sourceUrl", { required: false });
+  if (!parsedUrl.ok) {
+    return { ok: false, error: parsedUrl.error };
   }
 
-  return { ok: true, originalText, sourceUrl };
+  return { ok: true, originalText, sourceUrl: parsedUrl.value };
 }
 
 async function listPostings(
@@ -146,8 +93,7 @@ async function createPosting(
     return;
   }
 
-  const mediaType = request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase();
-  if (mediaType !== "application/json") {
+  if (!isJsonContentType(request)) {
     sendJson(response, 415, { error: "Expected application/json" });
     return;
   }
@@ -226,7 +172,7 @@ export async function handlePostingById(
 
   try {
     // Authenticate before rejecting malformed IDs so unauthenticated probes consistently get 401.
-    const postingId = parsePostingId(rawId);
+    const postingId = parsePositiveIntId(rawId);
     const session = await runWithSession(request, async (client, accountId) => {
       if (postingId === null) {
         return null;
