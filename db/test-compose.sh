@@ -198,3 +198,11 @@ if [[ "$reopened_body" != *'Fictional Compose persistence check'* ]]; then
     echo "Expected saved posting to persist across restart." >&2
     exit 1
 fi
+
+reopened_profile=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+    --cookie "$tmp_dir/cookies.txt" \
+    https://127.0.0.1:3000/api/profile)
+if [[ "$reopened_profile" != *'"displayName":"Aino Example"'* ]] || [[ "$reopened_profile" != *'"Seed Inventory Tracker"'* ]]; then
+    echo "Expected seeded fictional profile to persist across restart." >&2
+    exit 1
+fi

@@ -1,11 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { handleProfileRequest } from "./career-profile.ts";
 import { closePool } from "./db.ts";
 import { handlePostingById, handlePostingsCollection } from "./job-postings.ts";
 import { getSessionStatus, signIn, signOut } from "./local-session.ts";
 import { handleHealth, startHttpsServer } from "./http-server.ts";
 import { handleWebAppRequest } from "./web-assets.ts";
 
-/** Routes product web shell, session, postings API, and health requests. */
+/** Routes product web shell, session, postings API, profile API, and health requests. */
 export function handleAppRequest(
   request: IncomingMessage,
   response: ServerResponse,
@@ -14,7 +15,7 @@ export function handleAppRequest(
     return;
   }
 
-  const path = request.url?.split("?", 1)[0];
+  const path = request.url?.split("?", 1)[0] ?? "";
   if (path === "/auth/sign-in") {
     void signIn(request, response);
     return;
@@ -32,9 +33,14 @@ export function handleAppRequest(
     return;
   }
 
-  const postingMatch = /^\/api\/postings\/([^/]+)$/.exec(path ?? "");
+  const postingMatch = /^\/api\/postings\/([^/]+)$/.exec(path);
   if (postingMatch) {
     void handlePostingById(request, response, postingMatch[1]);
+    return;
+  }
+
+  if (path === "/api/profile" || path.startsWith("/api/profile/")) {
+    void handleProfileRequest(request, response, path);
     return;
   }
 
