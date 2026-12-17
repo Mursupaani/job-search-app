@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from "node:http";
+import { securityHeaders } from "./http-response.ts";
 
 interface WebAsset {
   body: Buffer;
@@ -60,18 +61,15 @@ export function handleWebAppRequest(
 
   if (request.method !== "GET") {
     response.writeHead(405, {
+      ...securityHeaders,
       Allow: "GET",
-      "Cache-Control": "no-store",
-      "X-Content-Type-Options": "nosniff",
     }).end();
     return true;
   }
 
   const headers: OutgoingHttpHeaders = {
-    "Cache-Control": "no-store",
+    ...securityHeaders,
     "Content-Type": asset.contentType,
-    "Referrer-Policy": "no-referrer",
-    "X-Content-Type-Options": "nosniff",
   };
   if (asset.isHtml) {
     headers["Content-Security-Policy"] = webCsp;

@@ -15,6 +15,7 @@ interface AuthRequestOptions {
   requestOrigin?: string | null;
   secFetchSite?: string;
   accept?: string;
+  cookie?: string;
 }
 
 function postSignInRaw(body: string, options: AuthRequestOptions = {}) {
@@ -24,6 +25,7 @@ function postSignInRaw(body: string, options: AuthRequestOptions = {}) {
   const requestOrigin = options.requestOrigin === undefined ? origin : options.requestOrigin;
   if (requestOrigin !== null) headers.set("Origin", requestOrigin);
   if (options.secFetchSite !== undefined) headers.set("Sec-Fetch-Site", options.secFetchSite);
+  if (options.cookie !== undefined) headers.set("Cookie", options.cookie);
 
   return fetch(`${origin}/auth/sign-in`, {
     method: "POST",
@@ -36,7 +38,7 @@ function postSignInRaw(body: string, options: AuthRequestOptions = {}) {
 function signIn(
   identifier: string,
   password: string,
-  options: Pick<AuthRequestOptions, "requestOrigin" | "secFetchSite"> = {},
+  options: Pick<AuthRequestOptions, "requestOrigin" | "secFetchSite" | "cookie"> = {},
 ) {
   return postSignInRaw(JSON.stringify({ identifier, password }), options);
 }
@@ -89,13 +91,34 @@ function assertClearedSessionCookie(clearedCookie: string | null) {
   assert.doesNotMatch(clearedCookie, /;\s*Domain=/i);
 }
 
-test("product app serves health check", async () => {
+function assertSecurityHeaders(headers: Headers) {
+  assert.equal(headers.get("cache-control"), "no-store");
+  assert.equal(headers.get("x-content-type-options"), "nosniff");
+  assert.equal(headers.get("referrer-policy"), "no-referrer");
+}
+
+test("product app serves health check and rejects non-GET or unknown routes with security headers", async () => {
   const response = await fetch(`${origin}/health`, {
     signal: AbortSignal.timeout(5000),
   });
   assert.equal(response.status, 200);
+  assertSecurityHeaders(response.headers);
   assert.match(response.headers.get("content-type") ?? "", /^application\/json\b/);
   assert.deepEqual(await response.json(), { status: "ok" });
+
+  const postHealth = await fetch(`${origin}/health`, {
+    method: "POST",
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(postHealth.status, 405);
+  assert.equal(postHealth.headers.get("allow"), "GET");
+  assertSecurityHeaders(postHealth.headers);
+
+  const missing = await fetch(`${origin}/fictional-missing-route`, {
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(missing.status, 404);
+  assertSecurityHeaders(missing.headers);
 });
 
 test("product app handles sign-in, session status, and non-JSON sign-out redirect to /", async () => {
@@ -103,28 +126,26 @@ test("product app handles sign-in, session status, and non-JSON sign-out redirec
     const response = await sessionStatus(cookie);
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type") ?? "", /^application\/json\b/);
-    assert.equal(response.headers.get("cache-control"), "no-store");
-    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assertSecurityHeaders(response.headers);
     assert.deepEqual(await response.json(), { authenticated: false });
   }
 
   const { username, password } = await getAccount();
   const signedIn = await signIn(username, password);
   assert.equal(signedIn.status, 204);
-  assert.equal(signedIn.headers.get("cache-control"), "no-store");
+  assertSecurityHeaders(signedIn.headers);
   const tokenCookie = assertSessionCookie(signedIn.headers.get("set-cookie"));
 
   const activeSession = await sessionStatus(tokenCookie);
   assert.equal(activeSession.status, 200);
   assert.match(activeSession.headers.get("content-type") ?? "", /^application\/json\b/);
-  assert.equal(activeSession.headers.get("cache-control"), "no-store");
-  assert.equal(activeSession.headers.get("x-content-type-options"), "nosniff");
+  assertSecurityHeaders(activeSession.headers);
   assert.deepEqual(await activeSession.json(), { authenticated: true });
 
   const signedOut = await signOut(tokenCookie);
   assert.equal(signedOut.status, 303);
   assert.equal(signedOut.headers.get("location"), "/");
-  assert.equal(signedOut.headers.get("cache-control"), "no-store");
+  assertSecurityHeaders(signedOut.headers);
   assertClearedSessionCookie(signedOut.headers.get("set-cookie"));
 
   const revokedSession = await sessionStatus(tokenCookie);
@@ -153,7 +174,7 @@ test("product app handles JSON sign-out with 204 and no Location header", async 
     accept: "application/json",
   });
   assert.equal(signedOut.status, 204);
-  assert.equal(signedOut.headers.get("cache-control"), "no-store");
+  assertSecurityHeaders(signedOut.headers);
   assert.equal(signedOut.headers.has("location"), false);
   assertClearedSessionCookie(signedOut.headers.get("set-cookie"));
 
@@ -176,8 +197,47 @@ test("POST /auth/sign-in rejects wrong password and unknown identifier with 401 
   ]) {
     const response = await signIn(identifier, attempt);
     assert.equal(response.status, 401);
+    assertSecurityHeaders(response.headers);
     assert.equal(response.headers.has("set-cookie"), false);
   }
+});
+
+test("POST /auth/sign-in revokes any presented existing session on successful re-sign-in", async () => {
+  const { username, password } = await getAccount();
+  const firstSignIn = await signIn(username, password);
+  assert.equal(firstSignIn.status, 204);
+  const cookie1 = assertSessionCookie(firstSignIn.headers.get("set-cookie"));
+
+  const failedReSignIn = await signIn(username, `${password}-wrong`, { cookie: cookie1 });
+  assert.equal(failedReSignIn.status, 401);
+  assert.equal(failedReSignIn.headers.has("set-cookie"), false);
+  const stillActiveAfterFailure = await sessionStatus(cookie1);
+  assert.deepEqual(await stillActiveAfterFailure.json(), { authenticated: true });
+
+  const reSignIn = await signIn("Fictional-App-Pilot", password, { cookie: cookie1 });
+  assert.equal(reSignIn.status, 204);
+  assertSecurityHeaders(reSignIn.headers);
+  const cookie2 = assertSessionCookie(reSignIn.headers.get("set-cookie"));
+  assert.notEqual(cookie2, cookie1);
+
+  const oldSessionStatus = await sessionStatus(cookie1);
+  assert.equal(oldSessionStatus.status, 200);
+  assert.deepEqual(await oldSessionStatus.json(), { authenticated: false });
+  const oldSessionPostings = await fetch(`${origin}/api/postings`, {
+    headers: { Cookie: cookie1 },
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(oldSessionPostings.status, 401);
+
+  const newSessionStatus = await sessionStatus(cookie2);
+  assert.equal(newSessionStatus.status, 200);
+  assert.deepEqual(await newSessionStatus.json(), { authenticated: true });
+
+  const cleanedUp = await signOut(cookie2, {
+    secFetchSite: "same-origin",
+    accept: "application/json",
+  });
+  assert.equal(cleanedUp.status, 204);
 });
 
 test("POST /auth/sign-in validates content type, JSON syntax, required fields, and body size", async () => {
@@ -188,6 +248,7 @@ test("POST /auth/sign-in validates content type, JSON syntax, required fields, a
       contentType,
     });
     assert.equal(response.status, 415);
+    assertSecurityHeaders(response.headers);
     assert.equal(response.headers.has("set-cookie"), false);
   }
 
@@ -199,6 +260,7 @@ test("POST /auth/sign-in validates content type, JSON syntax, required fields, a
   ]) {
     const response = await postSignInRaw(body);
     assert.equal(response.status, 400);
+    assertSecurityHeaders(response.headers);
     assert.equal(response.headers.has("set-cookie"), false);
   }
 
@@ -206,6 +268,7 @@ test("POST /auth/sign-in validates content type, JSON syntax, required fields, a
     JSON.stringify({ identifier: username, password: "x".repeat(8192) }),
   );
   assert.equal(oversized.status, 413);
+  assertSecurityHeaders(oversized.headers);
   assert.equal(oversized.headers.has("set-cookie"), false);
 });
 
@@ -222,6 +285,7 @@ test("POST /auth/sign-in and POST /auth/sign-out reject cross-origin and non-sam
   for (const [requestOrigin, secFetchSite] of csrfCases) {
     const response = await signIn(username, password, { requestOrigin, secFetchSite });
     assert.equal(response.status, 403);
+    assertSecurityHeaders(response.headers);
     assert.equal(response.headers.has("set-cookie"), false);
   }
 
@@ -232,6 +296,7 @@ test("POST /auth/sign-in and POST /auth/sign-out reject cross-origin and non-sam
   for (const [requestOrigin, secFetchSite] of csrfCases) {
     const response = await signOut(tokenCookie, { requestOrigin, secFetchSite });
     assert.equal(response.status, 403);
+    assertSecurityHeaders(response.headers);
     assert.equal(response.headers.has("set-cookie"), false);
   }
 
@@ -302,6 +367,7 @@ test("auth endpoints reject wrong HTTP methods with 405 and Allow header", async
   });
   assert.equal(getSignIn.status, 405);
   assert.equal(getSignIn.headers.get("allow"), "POST");
+  assertSecurityHeaders(getSignIn.headers);
 
   const { username, password } = await getAccount();
   const signedIn = await signIn(username, password);
@@ -315,6 +381,7 @@ test("auth endpoints reject wrong HTTP methods with 405 and Allow header", async
   });
   assert.equal(getSignOut.status, 405);
   assert.equal(getSignOut.headers.get("allow"), "POST");
+  assertSecurityHeaders(getSignOut.headers);
   assert.equal(getSignOut.headers.has("set-cookie"), false);
   const stillActive = await sessionStatus(tokenCookie);
   assert.equal(stillActive.status, 200);
@@ -332,6 +399,7 @@ test("auth endpoints reject wrong HTTP methods with 405 and Allow header", async
   });
   assert.equal(postSession.status, 405);
   assert.equal(postSession.headers.get("allow"), "GET");
+  assertSecurityHeaders(postSession.headers);
 });
 
 test("product app returns 404 for exercise-only routes", async () => {
@@ -386,7 +454,7 @@ test("POST /auth/sign-in sheds excess concurrent requests with 503 and Retry-Aft
       await signOut(cookie, { secFetchSite: "same-origin", accept: "application/json" });
     } else if (response.status === 503) {
       assert.equal(response.headers.get("retry-after"), "1");
-      assert.equal(response.headers.get("cache-control"), "no-store");
+      assertSecurityHeaders(response.headers);
       assert.match(response.headers.get("content-type") ?? "", /^application\/json\b/);
       assert.equal(response.headers.has("set-cookie"), false);
       assert.deepEqual(await response.json(), {

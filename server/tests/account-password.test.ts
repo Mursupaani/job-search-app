@@ -63,6 +63,37 @@ test("verify a fictional account password using PostgreSQL", async (t) => {
     }
   });
 
+  await t.test("ASCII username matching is case-insensitive without Unicode case-folding", async () => {
+    for (const identifier of ["Fictional-Greenhouse-2", "FICTIONAL-GREENHOUSE-2"]) {
+      assert.equal(await verifyAccountPassword(client, identifier, password), account.id);
+    }
+
+    const { rows: [kelvinAccount] } = await client.query<{ id: number }>(
+      insertAccount,
+      ["fictional-kelvin-1", passwordHash],
+    );
+    assert.equal(
+      await verifyAccountPassword(client, "Fictional-Kelvin-1", password),
+      kelvinAccount.id,
+    );
+    assert.equal(
+      await verifyAccountPassword(client, "fictional-\u212Aelvin-1", password),
+      null,
+    );
+  });
+
+  await t.test("an account with no password hash safely returns null without throwing", async () => {
+    const noPasswordEmail = "Fictional.NoPassword@Example.com";
+    await client.query(
+      "INSERT INTO accounts (sign_in_email) VALUES ($1) RETURNING id",
+      [noPasswordEmail],
+    );
+    for (const identifier of [noPasswordEmail, noPasswordEmail.toLowerCase()]) {
+      assert.equal(await verifyAccountPassword(client, identifier, password), null);
+      assert.equal(await verifyAccountPassword(client, identifier, ""), null);
+    }
+  });
+
   await t.test("PostgreSQL accepts usernames at both length limits", async () => {
     for (const validUsername of ["a-1", `${"a".repeat(30)}-1`]) {
       const { rowCount } = await client.query(

@@ -1,4 +1,5 @@
-import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { logServerError, sendJson } from "./http-response.ts";
 import { isSameOriginRequest, readSessionToken, runWithSession } from "./local-session.ts";
 
 const maxBodyBytes = 65536;
@@ -26,21 +27,6 @@ type JsonBodyResult =
 type PostingInputResult =
   | { ok: true; originalText: string; sourceUrl: string | null }
   | { ok: false; error: string };
-
-function sendJson(
-  response: ServerResponse,
-  status: number,
-  body: object,
-  extraHeaders?: OutgoingHttpHeaders,
-): void {
-  response.writeHead(status, {
-    "Cache-Control": "no-store",
-    "Content-Type": "application/json",
-    "X-Content-Type-Options": "nosniff",
-    ...extraHeaders,
-  });
-  response.end(JSON.stringify(body));
-}
 
 function formatPosting(row: PostingRow): SavedPosting {
   return {
@@ -218,7 +204,9 @@ export async function handlePostingsCollection(
       return;
     }
     sendJson(response, 405, { error: "Use GET or POST" }, { Allow: "GET, POST" });
-  } catch {
+  } catch (error) {
+    const route = request.method === "POST" ? "POST /api/postings" : "GET /api/postings";
+    logServerError(route, 500, error);
     if (!response.destroyed && !response.headersSent) {
       sendJson(response, 500, { error: "Could not process job posting" });
     }
@@ -264,7 +252,8 @@ export async function handlePostingById(
     }
 
     sendJson(response, 200, session.result);
-  } catch {
+  } catch (error) {
+    logServerError("GET /api/postings/:id", 500, error);
     if (!response.destroyed && !response.headersSent) {
       sendJson(response, 500, { error: "Could not load job posting" });
     }

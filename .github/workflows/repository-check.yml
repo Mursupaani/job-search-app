@@ -2,8 +2,7 @@ name: Repository checks
 
 on:
   push:
-    # Keep codex/** so the transition PR runs CI; open-development-pr.yml enforces dev/** for new PRs.
-    branches: ['dev/**', 'codex/**']
+    branches: ['main', 'dev/**']
 
 permissions:
   contents: read

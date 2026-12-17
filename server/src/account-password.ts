@@ -93,16 +93,25 @@ async function matchesPassword(password: string, storedHash: string): Promise<bo
   return validHash && matches;
 }
 
+function lowercaseAscii(value: string): string {
+  return value.replace(/[A-Z]/g, (char) => char.toLowerCase());
+}
+
 export async function verifyAccountPassword(
   db: QueryExecutor,
   identifier: string,
   password: string,
 ): Promise<number | null> {
-  const query = identifier.includes("@")
+  const isEmail = identifier.includes("@");
+  const query = isEmail
     ? `SELECT id, password_hash FROM accounts
        WHERE casefold(sign_in_email) = casefold($1 COLLATE pg_unicode_fast)`
     : "SELECT id, password_hash FROM accounts WHERE username = $1";
-  const { rows } = await db.query<{ id: number; password_hash: string | null }>(query, [identifier]);
+  const lookupIdentifier = isEmail ? identifier : lowercaseAscii(identifier);
+  const { rows } = await db.query<{ id: number; password_hash: string | null }>(
+    query,
+    [lookupIdentifier],
+  );
   const account = rows[0];
   const matches = await matchesPassword(password, account?.password_hash ?? "");
   return matches ? account.id : null;
