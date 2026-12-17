@@ -126,7 +126,7 @@ if [[ "$mode" == --browser-app || "$mode" == --app-check ]]; then
             --env PGHOST=127.0.0.1 --env PGUSER=postgres --env PGDATABASE=job_search_test \
             --env NODE_EXTRA_CA_CERTS=/tmp/app-cert.pem \
             "$test_image" \
-            node --test tests/app-server.test.ts tests/db.test.ts tests/http-server.test.ts tests/job-postings.test.ts tests/web-app.test.ts
+            node --test --test-concurrency=1 tests/app-server.test.ts tests/db.test.ts tests/http-response.test.ts tests/http-server.test.ts tests/job-postings.test.ts tests/web-app.test.ts
         docker kill --signal=SIGTERM "$server_container" >/dev/null
         exit_code=$(docker wait "$server_container")
         docker rm "$server_container" >/dev/null
@@ -192,6 +192,24 @@ SQL
         rolled_back=$(psql -X -At --set=ON_ERROR_STOP=1 --command="SELECT (to_regclass('\''public.broken_migration_check'\'') IS NULL) AND NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '\''999_failing_migration.sql'\'')")
         if [[ "$rolled_back" != "t" ]]; then
             echo "Failed migration did not roll back atomically." >&2
+            exit 1
+        fi
+
+        rm -f "$tmp_dir/999_failing_migration.sql"
+        cat > "$tmp_dir/998_valid_before_invalid.sql" <<SQL
+CREATE TABLE invalid_filename_precheck (id integer);
+SQL
+        cat > "$tmp_dir/999-invalid-name.sql" <<SQL
+SELECT 1;
+SQL
+        if bash /usr/local/bin/apply-migrations.sh "$tmp_dir" >/dev/null 2>&1; then
+            echo "Expected invalid migration filename to exit non-zero." >&2
+            exit 1
+        fi
+
+        prevalidated=$(psql -X -At --set=ON_ERROR_STOP=1 --command="SELECT (to_regclass('\''public.invalid_filename_precheck'\'') IS NULL) AND NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '\''998_valid_before_invalid.sql'\'')")
+        if [[ "$prevalidated" != "t" ]]; then
+            echo "Invalid migration filename did not abort before earlier valid migrations ran." >&2
             exit 1
         fi
     '

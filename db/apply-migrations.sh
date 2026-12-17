@@ -24,6 +24,13 @@ if (( ${#migration_files[@]} == 0 )); then
     exit 1
 fi
 
+for file in "${migration_files[@]}"; do
+    if [[ ! "$file" =~ ^[0-9]+_[a-z0-9_]+\.sql$ ]]; then
+        printf 'Invalid migration filename: %s\n' "$file" >&2
+        exit 1
+    fi
+done
+
 {
     cat <<'SQL'
 SET lock_timeout = '5s';
@@ -37,10 +44,6 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 SQL
 
     for file in "${migration_files[@]}"; do
-        if [[ ! "$file" =~ ^[0-9]+_[a-z0-9_]+\.sql$ ]]; then
-            printf 'Invalid migration filename: %s\n' "$file" >&2
-            exit 1
-        fi
         checksum=$(sha256_file "$file")
         cat <<SQL
 \set migration_version '$file'

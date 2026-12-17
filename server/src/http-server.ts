@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { RequestListener, Server as HttpServer } from "node:http";
 import { createServer, type Server as HttpsServer } from "node:https";
+import { applySecurityHeaders, sendJson } from "./http-response.ts";
 
 export interface StartHttpsServerOptions {
   onShutdown?: () => Promise<void> | void;
@@ -17,6 +18,7 @@ export interface GracefulShutdownHandle {
 }
 
 export const handleHealth: RequestListener = (request, response) => {
+  applySecurityHeaders(response);
   const path = request.url?.split("?", 1)[0];
   if (path !== "/health") {
     response.statusCode = 404;
@@ -31,9 +33,7 @@ export const handleHealth: RequestListener = (request, response) => {
     return;
   }
 
-  response.statusCode = 200;
-  response.setHeader("Content-Type", "application/json");
-  response.end(JSON.stringify({ status: "ok" }));
+  sendJson(response, 200, { status: "ok" });
 };
 
 /** Attaches idempotent SIGTERM/SIGINT draining to an HTTP or HTTPS server. */

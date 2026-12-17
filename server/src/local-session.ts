@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { getPool, type QueryExecutor } from "./db.ts";
 import { checkCredentials } from "./auth-check.ts";
+import { applySecurityHeaders, logServerError, sendJson } from "./http-response.ts";
 
 const origin = "https://127.0.0.1:3000";
 const cookieName = "__Host-job-search-session";
@@ -50,33 +51,51 @@ export async function runWithSession<T>(
 }
 
 export async function signIn(request: IncomingMessage, response: ServerResponse): Promise<void> {
-  response.setHeader("Cache-Control", "no-store");
+  applySecurityHeaders(response);
   if (request.method === "POST" && !isSameOriginRequest(request)) {
     response.writeHead(403).end();
     return;
   }
 
-  await checkCredentials(request, response, async (client, accountId) => {
-    if (accountId === null) {
-      response.writeHead(401).end();
-      return;
-    }
+  await checkCredentials(
+    request,
+    response,
+    async (client, accountId) => {
+      if (accountId === null) {
+        response.writeHead(401).end();
+        return;
+      }
 
-    const token = randomBytes(32).toString("base64url");
-    await client.query(
-      `INSERT INTO sessions (token_hash, account_id, expires_at)
-       VALUES ($1, $2, CURRENT_TIMESTAMP + INTERVAL '30 minutes')`,
-      [hashToken(token), accountId],
-    );
-    response.writeHead(204, {
-      "Set-Cookie": `${cookieName}=${token}; ${cookieAttributes}`,
-    }).end();
-  });
+      const token = randomBytes(32).toString("base64url");
+      const previousToken = readSessionToken(request);
+      if (previousToken) {
+        await client.query(
+          `WITH revoked AS (
+             UPDATE sessions
+             SET revoked_at = CURRENT_TIMESTAMP
+             WHERE token_hash = $3 AND revoked_at IS NULL
+           )
+           INSERT INTO sessions (token_hash, account_id, expires_at)
+           VALUES ($1, $2, CURRENT_TIMESTAMP + INTERVAL '30 minutes')`,
+          [hashToken(token), accountId, hashToken(previousToken)],
+        );
+      } else {
+        await client.query(
+          `INSERT INTO sessions (token_hash, account_id, expires_at)
+           VALUES ($1, $2, CURRENT_TIMESTAMP + INTERVAL '30 minutes')`,
+          [hashToken(token), accountId],
+        );
+      }
+      response.writeHead(204, {
+        "Set-Cookie": `${cookieName}=${token}; ${cookieAttributes}`,
+      }).end();
+    },
+    "POST /auth/sign-in",
+  );
 }
 
 export async function getSessionStatus(request: IncomingMessage, response: ServerResponse): Promise<void> {
-  response.setHeader("Cache-Control", "no-store");
-  response.setHeader("X-Content-Type-Options", "nosniff");
+  applySecurityHeaders(response);
   if (request.method !== "GET") {
     response.writeHead(405, { Allow: "GET" }).end();
     return;
@@ -84,13 +103,12 @@ export async function getSessionStatus(request: IncomingMessage, response: Serve
 
   try {
     const session = await runWithSession(request, async () => true);
-    response.writeHead(200, {
-      "Content-Type": "application/json",
-    }).end(JSON.stringify({ authenticated: session.authenticated }));
-  } catch {
-    response.writeHead(500, {
-      "Content-Type": "application/json",
-    }).end(JSON.stringify({ error: "Could not check the session." }));
+    sendJson(response, 200, { authenticated: session.authenticated });
+  } catch (error) {
+    logServerError("GET /auth/session", 500, error);
+    if (!response.destroyed && !response.headersSent) {
+      sendJson(response, 500, { error: "Could not check the session." });
+    }
   }
 }
 
@@ -108,7 +126,7 @@ export async function signOut(
   request: IncomingMessage,
   response: ServerResponse,
 ): Promise<void> {
-  response.setHeader("Cache-Control", "no-store");
+  applySecurityHeaders(response);
   if (request.method !== "POST") {
     response.writeHead(405, { Allow: "POST" }).end();
     return;
@@ -127,8 +145,13 @@ export async function signOut(
          WHERE token_hash = $1 AND revoked_at IS NULL`,
         [hashToken(token)],
       );
-    } catch {
-      response.writeHead(500).end("Could not sign out.");
+    } catch (error) {
+      logServerError("POST /auth/sign-out", 500, error);
+      if (!response.destroyed && !response.headersSent) {
+        response.writeHead(500, {
+          "Content-Type": "text/plain; charset=utf-8",
+        }).end("Could not sign out.");
+      }
       return;
     }
   }

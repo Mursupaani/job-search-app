@@ -70,6 +70,12 @@ function getPosting(path: string, cookie?: string) {
   });
 }
 
+function assertSecurityHeaders(headers: Headers) {
+  assert.equal(headers.get("cache-control"), "no-store");
+  assert.equal(headers.get("x-content-type-options"), "nosniff");
+  assert.equal(headers.get("referrer-policy"), "no-referrer");
+}
+
 test("a signed-in account can save a posting and reopen it by ID", async () => {
   const cookie = await signInAs("fictional-applicant-a", "Fictional.Applicant.A@Example.test");
   const originalText = "  Fictional platform role...\nLine two with #1 priority.  ";
@@ -80,8 +86,7 @@ test("a signed-in account can save a posting and reopen it by ID", async () => {
     JSON.stringify({ originalText, sourceUrl }),
   );
   assert.equal(createdResponse.status, 201);
-  assert.equal(createdResponse.headers.get("cache-control"), "no-store");
-  assert.equal(createdResponse.headers.get("x-content-type-options"), "nosniff");
+  assertSecurityHeaders(createdResponse.headers);
   assert.match(createdResponse.headers.get("content-type") ?? "", /^application\/json\b/);
 
   const location = createdResponse.headers.get("location");
@@ -100,8 +105,7 @@ test("a signed-in account can save a posting and reopen it by ID", async () => {
 
   const reopenedResponse = await getPosting(location, cookie);
   assert.equal(reopenedResponse.status, 200);
-  assert.equal(reopenedResponse.headers.get("cache-control"), "no-store");
-  assert.equal(reopenedResponse.headers.get("x-content-type-options"), "nosniff");
+  assertSecurityHeaders(reopenedResponse.headers);
   assert.match(reopenedResponse.headers.get("content-type") ?? "", /^application\/json\b/);
   assert.deepEqual(await reopenedResponse.json(), created);
 
@@ -156,8 +160,7 @@ test("postings are listed newest-first and isolated per account", async () => {
 
   const listAResponse = await getPosting("/api/postings", cookieA);
   assert.equal(listAResponse.status, 200);
-  assert.equal(listAResponse.headers.get("cache-control"), "no-store");
-  assert.equal(listAResponse.headers.get("x-content-type-options"), "nosniff");
+  assertSecurityHeaders(listAResponse.headers);
   const listA = await listAResponse.json() as { postings: SavedPosting[] };
   assert.deepEqual(listA.postings.slice(0, 2), [secondA, firstA]);
   assert.equal(listA.postings.some((posting) => posting.id === createdB.id), false);
@@ -169,7 +172,9 @@ test("postings are listed newest-first and isolated per account", async () => {
   const crossAccountResponse = await getPosting(`/api/postings/${firstA.id}`, cookieB);
   const missingResponse = await getPosting("/api/postings/999999", cookieB);
   assert.equal(crossAccountResponse.status, 404);
+  assertSecurityHeaders(crossAccountResponse.headers);
   assert.equal(missingResponse.status, 404);
+  assertSecurityHeaders(missingResponse.headers);
   assert.deepEqual(await crossAccountResponse.json(), await missingResponse.json());
 
   for (const invalidId of ["abc", "0", "-1", "2147483648"]) {
@@ -179,7 +184,9 @@ test("postings are listed newest-first and isolated per account", async () => {
 });
 
 test("postings endpoints require an active session", async () => {
-  assert.equal((await getPosting("/api/postings")).status, 401);
+  const unauthenticatedList = await getPosting("/api/postings");
+  assert.equal(unauthenticatedList.status, 401);
+  assertSecurityHeaders(unauthenticatedList.headers);
   assert.equal((await getPosting("/api/postings/1")).status, 401);
   assert.equal((await getPosting("/api/postings/abc")).status, 401);
 
@@ -243,6 +250,7 @@ test("POST /api/postings rejects cross-origin and non-same-origin requests", asy
       { requestOrigin, secFetchSite },
     );
     assert.equal(response.status, 403);
+    assertSecurityHeaders(response.headers);
   }
 
   const afterResponse = await getPosting("/api/postings", cookie);
@@ -260,6 +268,7 @@ test("postings endpoints enforce HTTP methods, content type, body size, and fiel
   });
   assert.equal(deleteCollection.status, 405);
   assert.equal(deleteCollection.headers.get("allow"), "GET, POST");
+  assertSecurityHeaders(deleteCollection.headers);
 
   for (const method of ["POST", "DELETE"]) {
     const response = await fetch(`${origin}/api/postings/1`, {
@@ -269,6 +278,7 @@ test("postings endpoints enforce HTTP methods, content type, body size, and fiel
     });
     assert.equal(response.status, 405);
     assert.equal(response.headers.get("allow"), "GET");
+    assertSecurityHeaders(response.headers);
   }
 
   const unsupportedType = await createPosting(
@@ -277,12 +287,14 @@ test("postings endpoints enforce HTTP methods, content type, body size, and fiel
     { contentType: "text/plain" },
   );
   assert.equal(unsupportedType.status, 415);
+  assertSecurityHeaders(unsupportedType.headers);
 
   const oversized = await createPosting(
     cookie,
     JSON.stringify({ originalText: "x".repeat(65536) }),
   );
   assert.equal(oversized.status, 413);
+  assertSecurityHeaders(oversized.headers);
 
   const tooLongUrl = `https://jobs.example.test/${"a".repeat(2048)}`;
   for (const body of [
@@ -305,6 +317,7 @@ test("postings endpoints enforce HTTP methods, content type, body size, and fiel
   ]) {
     const response = await createPosting(cookie, body);
     assert.equal(response.status, 400);
+    assertSecurityHeaders(response.headers);
   }
 
   for (const sourceUrl of ["   ", null]) {
