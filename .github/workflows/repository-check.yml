@@ -49,8 +49,6 @@ jobs:
         run: bash db/test-postgresql.sh
       - name: Test verifying an account password in PostgreSQL
         run: bash db/test-postgresql.sh --verify-password
-      - name: Test checking credentials and signing in over HTTPS
-        run: bash db/test-postgresql.sh --auth-check
       - name: Test the product app image over HTTPS
         run: bash db/test-postgresql.sh --app-check
       - name: Test the local HTTPS container

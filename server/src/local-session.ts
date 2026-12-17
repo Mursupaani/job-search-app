@@ -112,7 +112,6 @@ function acceptsJson(request: IncomingMessage): boolean {
 export async function signOut(
   request: IncomingMessage,
   response: ServerResponse,
-  redirectLocation = "/",
 ): Promise<void> {
   response.setHeader("Cache-Control", "no-store");
   if (request.method !== "POST") {
@@ -154,7 +153,7 @@ export async function signOut(
   }
 
   response.writeHead(303, {
-    Location: redirectLocation,
+    Location: "/",
     "Set-Cookie": clearedCookie,
   }).end();
 }

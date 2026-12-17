@@ -15,8 +15,7 @@ function sendResult(response: ServerResponse, status: number, body: object): voi
 export async function checkCredentials(
   request: IncomingMessage,
   response: ServerResponse,
-  complete: (client: Client, accountId: number | null) => Promise<void> | void =
-    (_client, accountId) => sendResult(response, 200, { verified: accountId !== null }),
+  complete: (client: Client, accountId: number | null) => Promise<void> | void,
 ): Promise<void> {
   if (request.method !== "POST") {
     response.setHeader("Allow", "POST");
