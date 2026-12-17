@@ -122,7 +122,8 @@ concise **Review brief** for local IDE review:
   way to confirm observable behavior if applicable.
 - **Code to inspect (Tier 1 only):** Clickable local file and line-range links
   for every changed Tier 1 high-risk file that needs human eyes (never omit one
-  behind a file-count cap). Omit on Tier 2 PRs so the user can approve without
+  behind a file-count cap), each with a brief note covering what changed and
+  why plus what to check. Omit on Tier 2 PRs so the user can approve without
   reading diffs.
 
 ## Code Review Rules
