@@ -60,7 +60,7 @@ jobs:
             exit 1
           fi
           docker compose exec -T server sh -ec '
-            for path in tests exercise web-dist src/app-server.ts src/local-auth-server.ts src/auth-check.ts src/auth-check-form.html src/auth-check-form.js src/local-session.ts src/job-postings.ts src/web-assets.ts node_modules/typescript node_modules/@types; do
+            for path in tests exercise db web-dist src/app-server.ts src/local-auth-server.ts src/auth-check.ts src/auth-check-form.html src/auth-check-form.js src/db.ts src/local-session.ts src/job-postings.ts src/web-assets.ts node_modules/typescript node_modules/@types; do
               if test -e "$path"; then
                 echo "Test, exercise, or app path found in the default server image: $path" >&2
                 exit 1

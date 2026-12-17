@@ -1,5 +1,3 @@
-BEGIN;
-
 CREATE TABLE accounts (
     id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY
 );
@@ -11,5 +9,3 @@ CREATE TABLE job_postings (
     source_url text,
     created_at timestamptz NOT NULL DEFAULT statement_timestamp()
 );
-
-COMMIT;

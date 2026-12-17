@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { closePool } from "./db.ts";
 import { handlePostingById, handlePostingsCollection } from "./job-postings.ts";
 import { getSessionStatus, signIn, signOut } from "./local-session.ts";
 import { handleHealth, startHttpsServer } from "./http-server.ts";
@@ -41,5 +42,5 @@ export function handleAppRequest(
 }
 
 if (import.meta.main) {
-  startHttpsServer(handleAppRequest);
+  startHttpsServer(handleAppRequest, { onShutdown: closePool });
 }

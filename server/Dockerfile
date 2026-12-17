@@ -28,17 +28,17 @@ COPY web/src ./src
 RUN npm run typecheck && npm run build
 
 FROM local-https AS app
-COPY server/src/account-password.ts server/src/app-server.ts server/src/auth-check.ts server/src/job-postings.ts server/src/local-session.ts server/src/web-assets.ts ./src/
+COPY server/src/account-password.ts server/src/app-server.ts server/src/auth-check.ts server/src/db.ts server/src/job-postings.ts server/src/local-session.ts server/src/web-assets.ts ./src/
 COPY --from=web-build /web/dist ./web-dist/
 CMD ["sh", "./start-local-https.sh", "src/app-server.ts"]
 
 FROM server-runtime-deps AS app-tests
-COPY server/src/account-password.ts ./src/
-COPY server/tests/app-server.test.ts server/tests/fictional-account.ts server/tests/job-postings.test.ts server/tests/web-app.test.ts ./tests/
+COPY server/src/account-password.ts server/src/db.ts server/src/http-server.ts ./src/
+COPY server/tests/app-server.test.ts server/tests/db.test.ts server/tests/fictional-account.ts server/tests/http-server.test.ts server/tests/job-postings.test.ts server/tests/web-app.test.ts ./tests/
 USER node
 
 FROM server-runtime-deps AS password-tests
-COPY server/src/account-password.ts ./src/
+COPY server/src/account-password.ts server/src/db.ts ./src/
 COPY server/tests/account-password.test.ts ./tests/
 USER node
 CMD ["node", "--test", "tests/account-password.test.ts"]

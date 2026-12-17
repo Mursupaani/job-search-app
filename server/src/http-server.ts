@@ -1,6 +1,20 @@
 import { readFileSync } from "node:fs";
-import type { RequestListener } from "node:http";
-import { createServer } from "node:https";
+import type { RequestListener, Server as HttpServer } from "node:http";
+import { createServer, type Server as HttpsServer } from "node:https";
+
+export interface StartHttpsServerOptions {
+  onShutdown?: () => Promise<void> | void;
+  shutdownTimeoutMs?: number;
+}
+
+export interface GracefulShutdownOptions extends StartHttpsServerOptions {
+  exit?: (code: number) => void;
+}
+
+export interface GracefulShutdownHandle {
+  shutdown: () => Promise<void>;
+  dispose: () => void;
+}
 
 export const handleHealth: RequestListener = (request, response) => {
   const path = request.url?.split("?", 1)[0];
@@ -22,7 +36,82 @@ export const handleHealth: RequestListener = (request, response) => {
   response.end(JSON.stringify({ status: "ok" }));
 };
 
-export function startHttpsServer(handleRequest: RequestListener): void {
+/** Attaches idempotent SIGTERM/SIGINT draining to an HTTP or HTTPS server. */
+export function attachGracefulShutdown(
+  server: HttpServer | HttpsServer,
+  options: GracefulShutdownOptions = {},
+): GracefulShutdownHandle {
+  const exit = options.exit ?? ((code: number) => process.exit(code));
+  const shutdownTimeoutMs = options.shutdownTimeoutMs ?? 10_000;
+  let shutdownPromise: Promise<void> | null = null;
+  let exited = false;
+
+  const exitOnce = (code: number) => {
+    if (!exited) {
+      exited = true;
+      exit(code);
+    }
+  };
+
+  const onSignal = () => {
+    void shutdown();
+  };
+
+  const dispose = () => {
+    process.off("SIGTERM", onSignal);
+    process.off("SIGINT", onSignal);
+  };
+
+  const shutdown = (): Promise<void> => {
+    if (shutdownPromise !== null) {
+      return shutdownPromise;
+    }
+
+    dispose();
+    shutdownPromise = (async () => {
+      const timer = setTimeout(() => {
+        console.error("Timed out waiting for server shutdown");
+        server.closeAllConnections();
+        exitOnce(1);
+      }, shutdownTimeoutMs);
+      timer.unref();
+
+      let exitCode = 0;
+      try {
+        await new Promise<void>((resolve, reject) => {
+          server.close((error) => {
+            if (error) {
+              reject(error);
+            } else {
+              resolve();
+            }
+          });
+        });
+        await options.onShutdown?.();
+      } catch (error) {
+        exitCode = 1;
+        const errorName = error instanceof Error ? error.name : "UnknownError";
+        console.error(`Server shutdown failed (${errorName})`);
+      } finally {
+        clearTimeout(timer);
+      }
+
+      exitOnce(exitCode);
+    })();
+
+    return shutdownPromise;
+  };
+
+  process.on("SIGTERM", onSignal);
+  process.on("SIGINT", onSignal);
+
+  return { shutdown, dispose };
+}
+
+export function startHttpsServer(
+  handleRequest: RequestListener,
+  options: StartHttpsServerOptions = {},
+): HttpsServer {
   const host = process.env.HTTPS_HOST ?? "127.0.0.1";
   const port = 3000;
   const { HTTPS_CERT_FILE, HTTPS_KEY_FILE } = process.env;
@@ -35,9 +124,13 @@ export function startHttpsServer(handleRequest: RequestListener): void {
     key: readFileSync(HTTPS_KEY_FILE),
   }, handleRequest);
 
+  attachGracefulShutdown(server, options);
+
   server.listen(port, host, () => {
     console.log(`Listening at https://${host}:${port}`);
   });
+
+  return server;
 }
 
 if (import.meta.main) {
