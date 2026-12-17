@@ -7,9 +7,14 @@ export interface SavedPosting {
   createdAt: string;
 }
 
+export type PostingFieldErrors = {
+  originalText?: string;
+  sourceUrl?: string;
+};
+
 export type PostingDraftResult =
   | { ok: true; originalText: string; sourceUrl: string | null }
-  | { ok: false; error: string };
+  | { ok: false; error: string; fieldErrors: PostingFieldErrors };
 
 const controlCharactersPattern = /[\u0000-\u001F\u007F]/;
 
@@ -42,37 +47,34 @@ export function validatePostingDraft(
   originalText: string,
   rawSourceUrl: string,
 ): PostingDraftResult {
+  const fieldErrors: PostingFieldErrors = {};
+
   if (originalText.trim().length === 0 || originalText.includes("\u0000")) {
-    return { ok: false, error: "Paste the job posting text before saving." };
+    fieldErrors.originalText = "Paste the job posting text before saving.";
   }
 
+  let validatedUrl: string | null = null;
   if (controlCharactersPattern.test(rawSourceUrl)) {
-    return {
-      ok: false,
-      error: "Source URL must use http:// or https:// without control characters.",
-    };
+    fieldErrors.sourceUrl = "Source URL must use http:// or https:// without control characters.";
+  } else {
+    const trimmedUrl = rawSourceUrl.trim();
+    if (trimmedUrl !== "") {
+      if (trimmedUrl.length > maxSourceUrlLength) {
+        fieldErrors.sourceUrl = `Source URL must be at most ${maxSourceUrlLength} characters.`;
+      } else if (parseSafeSourceUrl(trimmedUrl) === null) {
+        fieldErrors.sourceUrl = "Source URL must be a valid http:// or https:// address.";
+      } else {
+        validatedUrl = trimmedUrl;
+      }
+    }
   }
 
-  const trimmedUrl = rawSourceUrl.trim();
-  if (trimmedUrl === "") {
-    return { ok: true, originalText, sourceUrl: null };
+  const firstError = fieldErrors.originalText ?? fieldErrors.sourceUrl;
+  if (firstError !== undefined) {
+    return { ok: false, error: firstError, fieldErrors };
   }
 
-  if (trimmedUrl.length > maxSourceUrlLength) {
-    return {
-      ok: false,
-      error: `Source URL must be at most ${maxSourceUrlLength} characters.`,
-    };
-  }
-
-  if (parseSafeSourceUrl(trimmedUrl) === null) {
-    return {
-      ok: false,
-      error: "Source URL must be a valid http:// or https:// address.",
-    };
-  }
-
-  return { ok: true, originalText, sourceUrl: trimmedUrl };
+  return { ok: true, originalText, sourceUrl: validatedUrl };
 }
 
 /** Returns a single-line plain-text preview from the first non-empty line of a posting. */

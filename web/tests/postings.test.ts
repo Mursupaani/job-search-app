@@ -73,6 +73,36 @@ test("validatePostingDraft preserves verbatim text, trims optional http/https UR
   }
 });
 
+test("validatePostingDraft reports fieldErrors separately for originalText and sourceUrl", () => {
+  const emptyText = validatePostingDraft("   ", "https://jobs.example.test/roles/1");
+  assert.deepEqual(emptyText, {
+    ok: false,
+    error: "Paste the job posting text before saving.",
+    fieldErrors: {
+      originalText: "Paste the job posting text before saving.",
+    },
+  });
+
+  const invalidUrl = validatePostingDraft("Role text", "javascript:alert(1)");
+  assert.deepEqual(invalidUrl, {
+    ok: false,
+    error: "Source URL must be a valid http:// or https:// address.",
+    fieldErrors: {
+      sourceUrl: "Source URL must be a valid http:// or https:// address.",
+    },
+  });
+
+  const bothInvalid = validatePostingDraft("", "not-a-url");
+  assert.deepEqual(bothInvalid, {
+    ok: false,
+    error: "Paste the job posting text before saving.",
+    fieldErrors: {
+      originalText: "Paste the job posting text before saving.",
+      sourceUrl: "Source URL must be a valid http:// or https:// address.",
+    },
+  });
+});
+
 test("formatPostingPreview extracts a single-line plain-text summary", () => {
   assert.equal(formatPostingPreview("\n\n   Senior   Backend\tEngineer  \nSecond line"), "Senior Backend Engineer");
   assert.equal(formatPostingPreview("   \n\t "), "Untitled posting");

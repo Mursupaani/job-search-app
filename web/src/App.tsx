@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { checkSession, signIn, signOut } from "./api.ts";
+import { CareerProfileWorkspace } from "./CareerProfileWorkspace.tsx";
 import { PostingsWorkspace } from "./PostingsWorkspace.tsx";
 
 type ViewState = "loading" | "signed-out" | "signed-in" | "error";
+type WorkspaceSection = "postings" | "profile";
 
 export function App() {
   const [view, setView] = useState<ViewState>("loading");
+  const [activeSection, setActiveSection] = useState<WorkspaceSection>("postings");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [statusMessage, setStatusMessage] = useState("");
@@ -62,6 +65,7 @@ export function App() {
     setStatusMessage("Signing out…");
     try {
       await signOut();
+      setActiveSection("postings");
       setView("signed-out");
       setStatusMessage("Signed out.");
     } catch {
@@ -72,6 +76,7 @@ export function App() {
   }
 
   const handleSessionExpired = useCallback(() => {
+    setActiveSection("postings");
     setView("signed-out");
     setStatusMessage("Your session ended. Sign in again.");
   }, []);
@@ -136,12 +141,61 @@ export function App() {
       )}
 
       {view === "signed-in" && (
-        <PostingsWorkspace
-          busy={busy}
-          authStatusMessage={statusMessage}
-          onSignOut={() => void handleSignOut()}
-          onSessionExpired={handleSessionExpired}
-        />
+        <div className="signed-in-shell">
+          <header className="shell-header">
+            <nav className="workspace-nav" aria-label="Workspace">
+              <button
+                type="button"
+                className={
+                  activeSection === "postings"
+                    ? "nav-button nav-button-active"
+                    : "nav-button"
+                }
+                aria-current={activeSection === "postings" ? "page" : undefined}
+                onClick={() => setActiveSection("postings")}
+              >
+                Saved postings
+              </button>
+              <button
+                type="button"
+                className={
+                  activeSection === "profile"
+                    ? "nav-button nav-button-active"
+                    : "nav-button"
+                }
+                aria-current={activeSection === "profile" ? "page" : undefined}
+                onClick={() => setActiveSection("profile")}
+              >
+                Career profile
+              </button>
+            </nav>
+            <div className="shell-header-actions">
+              <p role="status" aria-live="polite" className="status-message shell-status">
+                {statusMessage}
+              </p>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={busy}
+                onClick={() => void handleSignOut()}
+              >
+                Sign out
+              </button>
+            </div>
+          </header>
+
+          {activeSection === "postings" ? (
+            <PostingsWorkspace
+              busy={busy}
+              onSessionExpired={handleSessionExpired}
+            />
+          ) : (
+            <CareerProfileWorkspace
+              busy={busy}
+              onSessionExpired={handleSessionExpired}
+            />
+          )}
+        </div>
       )}
     </main>
   );

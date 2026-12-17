@@ -6,24 +6,22 @@ import {
   formatPostingTimestamp,
   parseSafeSourceUrl,
   validatePostingDraft,
+  type PostingFieldErrors,
   type SavedPosting,
 } from "./postings.ts";
 
 interface PostingsWorkspaceProps {
   busy: boolean;
-  authStatusMessage: string;
-  onSignOut: () => void;
   onSessionExpired: () => void;
 }
 
 export function PostingsWorkspace({
   busy,
-  authStatusMessage,
-  onSignOut,
   onSessionExpired,
 }: PostingsWorkspaceProps) {
   const [originalText, setOriginalText] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<PostingFieldErrors>({});
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState("");
   const [saveError, setSaveError] = useState(false);
@@ -92,11 +90,13 @@ export function PostingsWorkspace({
     event.preventDefault();
     const draft = validatePostingDraft(originalText, sourceUrl);
     if (!draft.ok) {
+      setFieldErrors(draft.fieldErrors);
       setSaveError(true);
       setSaveStatus(draft.error);
       return;
     }
 
+    setFieldErrors({});
     setSaving(true);
     setSaveError(false);
     setSaveStatus("Saving posting…");
@@ -121,6 +121,7 @@ export function PostingsWorkspace({
 
       setOriginalText("");
       setSourceUrl("");
+      setFieldErrors({});
       setPostings((current) => [
         result.posting,
         ...current.filter((posting) => posting.id !== result.posting.id),
@@ -185,22 +186,14 @@ export function PostingsWorkspace({
     : null;
 
   return (
-    <section className="workspace">
+    <section className="workspace" aria-labelledby="saved-postings-section-heading">
       <div className="workspace-header">
         <div>
-          <h2>Saved job postings</h2>
-          <p role="status" aria-live="polite" className="status-message">
-            {authStatusMessage}
+          <h2 id="saved-postings-section-heading">Saved job postings</h2>
+          <p className="section-subtitle">
+            Paste job postings to save them with an optional source link.
           </p>
         </div>
-        <button
-          type="button"
-          className="secondary-button"
-          disabled={busy}
-          onClick={onSignOut}
-        >
-          Sign out
-        </button>
       </div>
 
       <form
@@ -215,9 +208,21 @@ export function PostingsWorkspace({
             name="originalText"
             rows={8}
             value={originalText}
-            onChange={(event) => setOriginalText(event.target.value)}
+            aria-invalid={fieldErrors.originalText ? "true" : undefined}
+            aria-describedby={fieldErrors.originalText ? "posting-text-error" : undefined}
+            onChange={(event) => {
+              setOriginalText(event.target.value);
+              if (fieldErrors.originalText) {
+                setFieldErrors((current) => ({ ...current, originalText: undefined }));
+              }
+            }}
             required
           />
+          {fieldErrors.originalText && (
+            <p id="posting-text-error" className="field-error" role="alert">
+              {fieldErrors.originalText}
+            </p>
+          )}
         </div>
         <div className="field">
           <label htmlFor="posting-source-url">Source URL (optional)</label>
@@ -228,8 +233,20 @@ export function PostingsWorkspace({
             inputMode="url"
             placeholder="https://jobs.example.test/roles/1"
             value={sourceUrl}
-            onChange={(event) => setSourceUrl(event.target.value)}
+            aria-invalid={fieldErrors.sourceUrl ? "true" : undefined}
+            aria-describedby={fieldErrors.sourceUrl ? "posting-source-url-error" : undefined}
+            onChange={(event) => {
+              setSourceUrl(event.target.value);
+              if (fieldErrors.sourceUrl) {
+                setFieldErrors((current) => ({ ...current, sourceUrl: undefined }));
+              }
+            }}
           />
+          {fieldErrors.sourceUrl && (
+            <p id="posting-source-url-error" className="field-error" role="alert">
+              {fieldErrors.sourceUrl}
+            </p>
+          )}
         </div>
         <div className="form-actions">
           <button type="submit" className="primary-button" disabled={saving || busy}>
