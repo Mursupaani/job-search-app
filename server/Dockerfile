@@ -10,15 +10,6 @@ WORKDIR /app
 COPY server/package.json server/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 
-FROM server-runtime-deps AS local-https
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends openssl \
-    && rm -rf /var/lib/apt/lists/*
-COPY server/start-local-https.sh ./
-COPY server/src/http-server.ts ./src/
-USER node
-CMD ["sh", "./start-local-https.sh"]
-
 FROM node-base AS web-build
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
@@ -27,9 +18,14 @@ COPY web/tsconfig.json web/vite.config.ts web/index.html ./
 COPY web/src ./src
 RUN npm run typecheck && npm run build
 
-FROM local-https AS app
-COPY server/src/account-password.ts server/src/app-server.ts server/src/auth-check.ts server/src/db.ts server/src/job-postings.ts server/src/local-session.ts server/src/web-assets.ts ./src/
+FROM server-runtime-deps AS app
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssl \
+    && rm -rf /var/lib/apt/lists/*
+COPY server/start-local-https.sh ./
+COPY server/src/account-password.ts server/src/app-server.ts server/src/auth-check.ts server/src/db.ts server/src/http-server.ts server/src/job-postings.ts server/src/local-session.ts server/src/web-assets.ts ./src/
 COPY --from=web-build /web/dist ./web-dist/
+USER node
 CMD ["sh", "./start-local-https.sh", "src/app-server.ts"]
 
 FROM server-runtime-deps AS app-tests

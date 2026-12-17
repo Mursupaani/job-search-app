@@ -1,73 +1,62 @@
-# Run the local HTTPS server
+# Run the local HTTPS app stack
 
-With Docker running, start the HTTPS server from the repository root.
+With Docker running, configure a local gitignored `.env` file from
+[`.env.example`](../.env.example) and generate a local PostgreSQL password:
+
+```sh
+cp .env.example .env
+# Edit .env and set POSTGRES_PASSWORD to a random value, e.g.:
+openssl rand -base64 24
+```
+
+Start the persistent Docker Compose stack from the repository root:
 
 ```sh
 docker compose up --build --wait
 ```
 
-The [development image](../server/Dockerfile) supplies Node.js and OpenSSL.
-The container generates a one-day certificate and keeps the private key
-inside the container. Docker publishes port 3000 on the host's loopback
-address. Copy the public certificate to a temporary directory so curl can
-verify the connection.
+[Compose](../compose.yaml) declares the single-source pinned PostgreSQL 19 image
+(`x-postgres-image`, also read by [the PostgreSQL test script](../db/test-postgresql.sh))
+and runs three default services:
+
+1. `postgres` on an `internal` network (no published database ports) backed by a
+   persistent `postgres_data` volume at `/var/lib/postgresql`.
+2. One-shot `migrate`, which applies [`db/migrations/`](../db/migrations) via
+   [`db/apply-migrations.sh`](../db/apply-migrations.sh) once PostgreSQL is
+   healthy.
+3. `app`, built from the slim `app` target in [the server Dockerfile](../server/Dockerfile),
+   exposing HTTPS exclusively on `127.0.0.1:3000`.
+
+Each time `app` starts, it generates an ephemeral 1-day self-signed certificate
+in `/tmp/job-search-tls` inside an in-memory `tmpfs` mount so the private key
+never touches disk. Export the active public certificate with `exec`:
 
 ```sh
 job_search_tls_dir=$(mktemp -d)
-docker compose cp server:/tmp/job-search-tls/cert.pem "$job_search_tls_dir/cert.pem"
+docker compose exec -T app cat /tmp/job-search-tls/cert.pem > "$job_search_tls_dir/cert.pem"
 curl -i --cacert "$job_search_tls_dir/cert.pem" https://127.0.0.1:3000/health
-curl -i --cacert "$job_search_tls_dir/cert.pem" https://127.0.0.1:3000/missing
-curl -i --cacert "$job_search_tls_dir/cert.pem" -X POST https://127.0.0.1:3000/health
+curl -i --cacert "$job_search_tls_dir/cert.pem" https://127.0.0.1:3000/auth/session
 ```
 
-Expect 200 with `{"status":"ok"}`, 404, and 405 with `Allow: GET`, respectively.
-Run `docker compose down` when you finish to remove the container and its key.
+Expect `200` with `{"status":"ok"}` and `{"authenticated":false}`, respectively.
 
-## Verify the product app image
+## Seed a fictional account and open in a browser
 
-From the repository root, run `bash db/test-postgresql.sh --app-check`. This
-starts a disposable PostgreSQL database and the slim `app` runtime image
-(`src/app-server.ts`, built with `npm ci --omit=dev` and `web-dist/`) in an
-isolated container network with no published ports, verifies that test files,
-fictional fixtures, TypeScript dev dependencies, and retired exercise paths
-(`/auth/check`, `/auth/check-form`, `/auth/check-form.js`, `/auth/signed-in`)
-are absent or return `404`, and runs `app-server.test.ts`,
-`job-postings.test.ts`, and `web-app.test.ts` from a separate `app-tests`
-container. The default Compose image (`local-https`) contains only the health
-server.
-
-The Node test client uses `NODE_EXTRA_CA_CERTS` to trust the public certificate
-generated for that run and verifies the server at `127.0.0.1`. The suite covers
-health checks, credential and input validation, CSRF rejection (`Origin` and
-`Sec-Fetch-Site`), `__Host-` session cookie attributes, server-enforced 30-minute
-session expiry in PostgreSQL, `405`/`Allow` enforcement, sign-out revocation
-(both `303` redirect to `/` and `204` JSON), authenticated job-posting routes,
-and the React shell CSP and assets.
-
-## Try the product app in a browser
-
-Run this from the repository root with Docker running. Stop the default Compose
-server first if it already occupies port 3000.
+Fictional test fixtures stay outside the `app` image. Seed a disposable
+fictional account from the separate `seed-fictional-account` service (under
+`profiles: ["seed"]`, built from `app-tests`):
 
 ```sh
-bash db/test-postgresql.sh --browser-app
+docker compose run --rm --build seed-fictional-account
 ```
 
-The script runs the product `app` image alongside a disposable PostgreSQL
-container, seeds one disposable fictional account from an external one-off
-`app-tests` container (`tests/fictional-account.ts`) so fictional fixtures are
-never bundled into `app`, and prints the public certificate path and
-credentials. Leave the terminal running. The app binds to host loopback and
-PostgreSQL listens on the containers' shared loopback.
+Trust the exported `$job_search_tls_dir/cert.pem` certificate for HTTPS in your
+browser or operating system trust store. On macOS, one option is to set SSL
+trust for this certificate in your login keychain. See
+[Apple's certificate trust guide](https://support.apple.com/guide/keychain-access/kyca11871/mac).
 
-Trust the exact public certificate printed by the script for HTTPS. If your
-browser supports importing this certificate into its own trust store, use
-that. Otherwise, use the operating system trust store your browser reads.
-On macOS, one option is to set SSL trust for this certificate in your login
-keychain. See [Apple's certificate trust guide](https://support.apple.com/guide/keychain-access/kyca11871/mac).
-
-Open `https://127.0.0.1:3000/` in your browser with DevTools Console open. If
-the browser displays a certificate warning, stop before entering credentials.
+Open `https://127.0.0.1:3000/` with DevTools Console open. If the browser
+displays a certificate warning, stop before entering credentials.
 With a trusted connection:
 
 1. On load, the React app checks the session via `GET /auth/session` (`200` with
@@ -91,9 +80,47 @@ With a trusted connection:
    `Max-Age=0` and returning `204`) to return to the sign-in form with in-memory
    postings cleared.
 
-Remove the temporary certificate from the trust store you used when finished.
-Press Enter in the terminal running `--browser-app` to remove the containers and
-temporary certificate file.
+When finished, run `docker compose down` to stop containers while keeping
+`postgres_data` intact, or `docker compose down --volumes` to wipe the local
+database volume. Because `app` generates a fresh ephemeral TLS certificate on
+each container start, re-export and re-trust `cert.pem` after `docker compose
+down` + `up` or container restarts, and remove temporary certificates from your
+trust store when finished.
+
+## Verify the Compose stack and product app image
+
+- Run `bash db/test-compose.sh` to verify missing-password rejection,
+  `postgres` -> `migrate` -> `app` startup order, `postgres` network isolation,
+  `app` runtime-image isolation, retired exercise `404`s, seeding via
+  `seed-fictional-account`, sign-in and saving a posting, and persistence across
+  `docker compose down` and `docker compose up --wait` (with idempotent
+  migrations and a freshly regenerated TLS certificate).
+- Run `bash db/test-postgresql.sh --app-check` to run the full server API and
+  React shell test suites (`app-server.test.ts`, `db.test.ts`,
+  `http-server.test.ts`, `job-postings.test.ts`, and `web-app.test.ts`) from a
+  separate `app-tests` container against the slim `app` runtime image.
+
+The Node test client uses `NODE_EXTRA_CA_CERTS` to trust the public certificate
+generated for that run and verifies the server at `127.0.0.1`. The suite covers
+health checks, credential and input validation, CSRF rejection (`Origin` and
+`Sec-Fetch-Site`), `__Host-` session cookie attributes, server-enforced 30-minute
+session expiry in PostgreSQL, `405`/`Allow` enforcement, sign-out revocation
+(both `303` redirect to `/` and `204` JSON), authenticated job-posting routes,
+and the React shell CSP and assets.
+
+## Try a disposable browser session without `.env`
+
+If you want a one-off ephemeral stack without creating `.env` or keeping a
+volume, stop the Compose stack if it occupies port 3000 and run:
+
+```sh
+bash db/test-postgresql.sh --browser-app
+```
+
+This starts a disposable PostgreSQL container and `app` container, seeds one
+disposable fictional account from an external `app-tests` container, prints the
+certificate path and credentials, and tears down all containers and the
+certificate when you press Enter.
 
 ## Save and reopen a posting over local HTTPS
 
@@ -111,25 +138,24 @@ job-posting routes backed by the `job_postings` table:
   account, or returns `404 Not Found` for invalid IDs, missing rows, and
   postings owned by another account so existence cannot be enumerated.
 
-`bash db/test-postgresql.sh --app-check` exercises these routes with two
-fictional accounts, sign-out revocation, CSRF rejection, and payload validation.
-To try the routes by hand against `bash db/test-postgresql.sh --browser-app`,
-sign in with `curl` using the printed certificate path and disposable account:
+To exercise these routes manually against the running Compose stack with
+`curl`:
 
 ```sh
 cookies=$(mktemp)
-curl -fsS --cacert /path/from/script/cert.pem -c "$cookies" \
+curl -fsS --cacert "$job_search_tls_dir/cert.pem" -c "$cookies" \
   -H 'Origin: https://127.0.0.1:3000' -H 'Content-Type: application/json' \
   -d '{"identifier":"fictional-pilot","password":"<printed-password>"}' \
   https://127.0.0.1:3000/auth/sign-in
 
-curl -i --cacert /path/from/script/cert.pem -b "$cookies" \
+curl -i --cacert "$job_search_tls_dir/cert.pem" -b "$cookies" \
   -H 'Origin: https://127.0.0.1:3000' -H 'Content-Type: application/json' \
   -d '{"originalText":"Fictional backend role","sourceUrl":"https://jobs.example.test/roles/1"}' \
   https://127.0.0.1:3000/api/postings
 
-curl -i --cacert /path/from/script/cert.pem -b "$cookies" \
+curl -i --cacert "$job_search_tls_dir/cert.pem" -b "$cookies" \
   https://127.0.0.1:3000/api/postings/1
 ```
 
-Remove the temporary cookie file when finished (`rm -f "$cookies"`).
+Remove the temporary cookie file and certificate directory when finished
+(`rm -f "$cookies"; rm -rf "$job_search_tls_dir"`).
