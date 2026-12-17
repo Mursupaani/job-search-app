@@ -31,7 +31,9 @@ Before starting work on any issue or recommending a workflow or dependency,
 check applicable industry standards and current best practices. Use primary
 sources such as standards bodies, official documentation, and security
 guidance. Explain what applies to this project and cite the sources that
-inform the proposed approach.
+inform the proposed approach. For issues introducing a new subsystem, schema or
+API contract, or security boundary, align on a short Design Note / ADR before
+writing code per [HARNESS.md](HARNESS.md#github-issues-review-and-delivery).
 
 ## Project skills
 
@@ -76,13 +78,18 @@ uses the signed-in account and can prevent that account from approving.
 If the workflow fails, diagnose it and retry through the bot. After opening,
 verify the bot author and the intended issue link on the published PR.
 
-In every PR body, include a short **Reading guide** splitting changed files
-into **Start here** (1–2 core files) and **Supporting** (tests, docs, CI)
-with a one-line note on each (using repository-relative paths, never local
-machine paths). When the PR makes an architectural or systems design choice,
-include a **Design choices** section stating what was chosen, why, and the
-main alternative or trade-off. Omit **Design choices** on trivial changes
-with none.
+In every PR body, declare the **Review tier** (`Tier 1 — code review` or
+`Tier 2 — behavior & design sign-off`) with the reason and any linked Design
+Note / ADR, plus **Behavior proof** summarizing the CI or local evidence that
+verifies observable behavior. Include **Design choices / deviations** when the
+PR makes an architectural or systems design choice or deviates from the
+approved design (omit on trivial changes with none). On **Tier 1** PRs,
+include a short **Reading guide** splitting changed files into **Start here**
+(1–2 core high-risk files) and **Supporting** (tests, docs, CI) with a one-line
+note on each (using repository-relative paths, never local machine paths); on
+**Tier 2** PRs, omit the file-by-file reading guide and give a 1–2 line scope
+summary instead. Keep Tier 1 changes in separate small PRs rather than mixing
+them into large unrelated Tier 2 feature PRs.
 
 Before publishing each revision, inspect the exact files and filenames being
 published for the personal information and secrets described below. Open
@@ -99,22 +106,22 @@ passes, run a fresh-context, read-only review subagent using the `pr-review`
 skill against the latest commit unless a review has already passed for that
 commit. Address in-scope failures or findings and repeat CI and a fresh review
 for each new commit. When both CI and the review pass on the latest commit,
-post a concise review summary (including the reviewed commit SHA and verdict)
-on the PR and ask for human approval. If progress requires the user's help,
-report the specific blocker.
+post a concise review summary (including the reviewed commit SHA, verified tier,
+and verdict) on the PR and ask for human approval. If progress requires the
+user's help, report the specific blocker.
 
 When asking the user for human approval in chat, format the handoff as a
-concise **Review brief** for local IDE review with three sections:
+concise **Review brief** for local IDE review:
 
-- **Worth your eyes:** 2–3 concrete human-judgment checks covering observable
-  behavior, requirements alignment, and any edits to `AGENTS.md`,
-  `.agents/skills/`, or `.github/workflows/`.
-- **Design choices:** Highlight architectural or systems design choices when
-  present, stating what was chosen, why, and the main alternative or
-  trade-off. Omit this section on trivial changes with none.
-- **Reading guide:** Clickable local file and line-range links split into
-  **Start here** (1–2 core files) and **Supporting** (tests, docs, CI) with
-  a one-line note on each.
+- **Tier & design check:** State `Tier 1 (code review)` or
+  `Tier 2 (behavior sign-off)`, whether implementation matched the approved
+  design/ADR (plus any trade-offs or deviations), and explicitly flag any edits
+  to `AGENTS.md`, `.agents/skills/`, or `.github/workflows/`.
+- **Behavior proof:** 1–2 lines on what CI and `pr-review` verified plus a quick
+  way to confirm observable behavior if applicable.
+- **Code to inspect (Tier 1 only):** Clickable local file and line-range links
+  for the 1–2 high-risk files that need human eyes. Omit on Tier 2 PRs so the
+  user can approve without reading diffs.
 
 ## Code Review Rules
 
