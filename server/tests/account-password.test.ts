@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { Client } from "pg";
-import { hashPassword, verifyAccountPassword } from "../src/account-password.ts";
+import {
+  createConcurrencyLimiter,
+  hashPassword,
+  PasswordHashBusyError,
+  verifyAccountPassword,
+} from "../src/account-password.ts";
 
 test("verify a fictional account password using PostgreSQL", async (t) => {
   const client = new Client({ connectionTimeoutMillis: 5000 });
@@ -92,4 +97,74 @@ test("verify a fictional account password using PostgreSQL", async (t) => {
       );
     }
   });
+});
+
+function createDeferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+test("createConcurrencyLimiter bounds active and queued tasks in FIFO order", async () => {
+  const limiter = createConcurrencyLimiter(2, 4);
+  const started: number[] = [];
+  const completed: number[] = [];
+  const gates = Array.from({ length: 6 }, () => createDeferred<void>());
+
+  const tasks = gates.map((gate, index) =>
+    limiter.run(async () => {
+      started.push(index);
+      await gate.promise;
+      completed.push(index);
+      return index;
+    }),
+  );
+
+  // Only maxConcurrent (2) tasks start immediately; tasks 2..5 stay queued.
+  assert.deepEqual(started, [0, 1]);
+
+  // A 7th concurrent task overflows maxConcurrent + maxQueued (2 + 4) immediately.
+  await assert.rejects(
+    limiter.run(async () => "overflow"),
+    (error: unknown) => error instanceof PasswordHashBusyError,
+  );
+
+  // Release slot 0 -> task 2 starts next (FIFO).
+  gates[0].resolve();
+  assert.equal(await tasks[0], 0);
+  assert.deepEqual(started, [0, 1, 2]);
+
+  // Release slot 1 -> task 3 starts next.
+  gates[1].resolve();
+  assert.equal(await tasks[1], 1);
+  assert.deepEqual(started, [0, 1, 2, 3]);
+
+  // Release the rest and confirm full FIFO completion order.
+  for (let i = 2; i < gates.length; i += 1) {
+    gates[i].resolve();
+  }
+  assert.deepEqual(await Promise.all(tasks), [0, 1, 2, 3, 4, 5]);
+  assert.deepEqual(completed, [0, 1, 2, 3, 4, 5]);
+});
+
+test("createConcurrencyLimiter releases slot when a task rejects", async () => {
+  const limiter = createConcurrencyLimiter(1, 1);
+  const firstGate = createDeferred<void>();
+
+  const failing = limiter.run(async () => {
+    await firstGate.promise;
+    throw new Error("boom");
+  });
+  const queued = limiter.run(async () => "recovered");
+
+  firstGate.reject(new Error("boom"));
+  await assert.rejects(failing, { message: "boom" });
+  assert.equal(await queued, "recovered");
+
+  // Capacity is fully free again for new work.
+  assert.equal(await limiter.run(async () => "fresh"), "fresh");
 });

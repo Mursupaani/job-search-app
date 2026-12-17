@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { Client } from "pg";
-import { verifyAccountPassword } from "./account-password.ts";
+import { getPool, type QueryExecutor } from "./db.ts";
+import { PasswordHashBusyError, verifyAccountPassword } from "./account-password.ts";
 
 const maxBodyBytes = 8192;
 
@@ -15,7 +15,7 @@ function sendResult(response: ServerResponse, status: number, body: object): voi
 export async function checkCredentials(
   request: IncomingMessage,
   response: ServerResponse,
-  complete: (client: Client, accountId: number | null) => Promise<void> | void,
+  complete: (db: QueryExecutor, accountId: number | null) => Promise<void> | void,
 ): Promise<void> {
   if (request.method !== "POST") {
     response.setHeader("Allow", "POST");
@@ -58,16 +58,18 @@ export async function checkCredentials(
       return;
     }
 
-    const client = new Client({ connectionTimeoutMillis: 5000 });
-    try {
-      await client.connect();
-      const accountId = await verifyAccountPassword(client, body.identifier, body.password);
-      await complete(client, accountId);
-    } finally {
-      await client.end();
-    }
-  } catch {
+    const pool = getPool();
+    const accountId = await verifyAccountPassword(pool, body.identifier, body.password);
+    await complete(pool, accountId);
+  } catch (error) {
     if (!response.destroyed && !response.headersSent) {
+      if (error instanceof PasswordHashBusyError) {
+        response.setHeader("Retry-After", "1");
+        sendResult(response, 503, {
+          error: "Sign-in is temporarily busy. Try again shortly.",
+        });
+        return;
+      }
       sendResult(response, 500, { error: "Could not check credentials" });
     }
   }

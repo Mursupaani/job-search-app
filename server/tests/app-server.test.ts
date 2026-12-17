@@ -367,3 +367,41 @@ test("product app returns 404 for exercise-only routes", async () => {
   });
   assert.equal(cleanedUp.status, 204);
 });
+
+test("POST /auth/sign-in sheds excess concurrent requests with 503 and Retry-After", async () => {
+  const { username, password } = await getAccount();
+  const requests = Array.from({ length: 14 }, (_, index) =>
+    index % 2 === 0
+      ? signIn(username, password)
+      : signIn(`fictional-unknown-${index}`, password),
+  );
+
+  const responses = await Promise.all(requests);
+  const busyResponses = responses.filter((response) => response.status === 503);
+  assert.ok(busyResponses.length > 0, "expected burst sign-in load to shed excess requests with 503");
+
+  for (const response of responses) {
+    if (response.status === 204) {
+      const cookie = assertSessionCookie(response.headers.get("set-cookie"));
+      await signOut(cookie, { secFetchSite: "same-origin", accept: "application/json" });
+    } else if (response.status === 503) {
+      assert.equal(response.headers.get("retry-after"), "1");
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.match(response.headers.get("content-type") ?? "", /^application\/json\b/);
+      assert.equal(response.headers.has("set-cookie"), false);
+      assert.deepEqual(await response.json(), {
+        error: "Sign-in is temporarily busy. Try again shortly.",
+      });
+    } else {
+      assert.equal(response.status, 401);
+      assert.equal(response.headers.has("set-cookie"), false);
+    }
+  }
+
+  // Subsequent sign-in succeeds immediately once slots drain.
+  const recovered = await signIn(username, password);
+  assert.equal(recovered.status, 204);
+  const cookie = assertSessionCookie(recovered.headers.get("set-cookie"));
+  const cleanedUp = await signOut(cookie, { secFetchSite: "same-origin", accept: "application/json" });
+  assert.equal(cleanedUp.status, 204);
+});

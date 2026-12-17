@@ -1,5 +1,3 @@
-BEGIN;
-
 ALTER TABLE accounts
     ADD COLUMN username text UNIQUE,
     ADD COLUMN password_hash text,
@@ -12,5 +10,3 @@ ALTER TABLE accounts
         ),
     ADD CONSTRAINT accounts_password_fields_check
         CHECK ((username IS NULL) = (password_hash IS NULL));
-
-COMMIT;

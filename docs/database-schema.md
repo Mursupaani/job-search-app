@@ -37,10 +37,15 @@ bash db/test-postgresql.sh
 ```
 
 The command starts an isolated container with a fresh `job_search_test`
-database, applies the [two-table migration](../db/migrations/001_accounts_and_job_postings.sql),
-runs the [SQL test](../db/tests/save_job_postings.sql), and removes the container
-on exit. `psql` is PostgreSQL's command-line client. Its `\gset` command saves
-a query's result for reuse, including the IDs returned by `INSERT`.
+database, applies all `db/migrations/*.sql` files in lexical order via
+[the migration runner](../db/apply-migrations.sh) (tracking applied versions and
+SHA-256 checksums in `schema_migrations`), verifies idempotency, checksum
+validation, and atomic rollback on failure, runs the
+[SQL test](../db/tests/save_job_postings.sql), and removes the container on
+exit. See [ADR 0001](adr/0001-db-pooling-argon2-concurrency-and-migrations.md)
+for the pooling, concurrency, and migration design. `psql` is PostgreSQL's
+command-line client. Its `\gset` command saves a query's result for reuse,
+including the IDs returned by `INSERT`.
 
 Expect one foreign-key error for the fictional owner ID `0` followed by three
 passing rows. The test checks that the error code is `23503` and exits

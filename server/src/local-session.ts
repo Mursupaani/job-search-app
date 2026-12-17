@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { Client } from "pg";
+import { getPool, type QueryExecutor } from "./db.ts";
 import { checkCredentials } from "./auth-check.ts";
 
 const origin = "https://127.0.0.1:3000";
@@ -29,29 +29,24 @@ export function readSessionToken(request: IncomingMessage): string | null {
 
 export async function runWithSession<T>(
   request: IncomingMessage,
-  action: (client: Client, accountId: number) => Promise<T>,
+  action: (db: QueryExecutor, accountId: number) => Promise<T>,
 ): Promise<{ authenticated: true; result: T } | { authenticated: false }> {
   const token = readSessionToken(request);
   if (!token) {
     return { authenticated: false };
   }
 
-  const client = new Client({ connectionTimeoutMillis: 5000 });
-  try {
-    await client.connect();
-    const session = await client.query<{ account_id: number }>(
-      `SELECT account_id FROM sessions
-       WHERE token_hash = $1 AND expires_at > CURRENT_TIMESTAMP AND revoked_at IS NULL`,
-      [hashToken(token)],
-    );
-    const row = session.rows[0];
-    if (!row) {
-      return { authenticated: false };
-    }
-    return { authenticated: true, result: await action(client, row.account_id) };
-  } finally {
-    await client.end();
+  const pool = getPool();
+  const session = await pool.query<{ account_id: number }>(
+    `SELECT account_id FROM sessions
+     WHERE token_hash = $1 AND expires_at > CURRENT_TIMESTAMP AND revoked_at IS NULL`,
+    [hashToken(token)],
+  );
+  const row = session.rows[0];
+  if (!row) {
+    return { authenticated: false };
   }
+  return { authenticated: true, result: await action(pool, row.account_id) };
 }
 
 export async function signIn(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -126,18 +121,12 @@ export async function signOut(
 
   const token = readSessionToken(request);
   if (token) {
-    const client = new Client({ connectionTimeoutMillis: 5000 });
     try {
-      try {
-        await client.connect();
-        await client.query(
-          `UPDATE sessions SET revoked_at = CURRENT_TIMESTAMP
-           WHERE token_hash = $1 AND revoked_at IS NULL`,
-          [hashToken(token)],
-        );
-      } finally {
-        await client.end();
-      }
+      await getPool().query(
+        `UPDATE sessions SET revoked_at = CURRENT_TIMESTAMP
+         WHERE token_hash = $1 AND revoked_at IS NULL`,
+        [hashToken(token)],
+      );
     } catch {
       response.writeHead(500).end("Could not sign out.");
       return;
