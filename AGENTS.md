@@ -85,11 +85,12 @@ verifies observable behavior. Include **Design choices / deviations** when the
 PR makes an architectural or systems design choice or deviates from the
 approved design (omit on trivial changes with none). On **Tier 1** PRs,
 include a short **Reading guide** splitting changed files into **Start here**
-(1–2 core high-risk files) and **Supporting** (tests, docs, CI) with a one-line
-note on each (using repository-relative paths, never local machine paths); on
-**Tier 2** PRs, omit the file-by-file reading guide and give a 1–2 line scope
-summary instead. Keep Tier 1 changes in separate small PRs rather than mixing
-them into large unrelated Tier 2 feature PRs.
+(every changed Tier 1 high-risk file, never omitting one) and **Supporting**
+(tests, docs, CI) with a one-line note on each (using repository-relative paths,
+never local machine paths); on **Tier 2** PRs, omit the file-by-file reading
+guide and give a 1–2 line scope summary instead. Keep each Tier 1 PR scoped to
+one cohesive high-risk concern rather than bundling unrelated Tier 1 areas or
+mixing Tier 1 changes into large Tier 2 feature PRs.
 
 Before publishing each revision, inspect the exact files and filenames being
 published for the personal information and secrets described below. Open
@@ -120,8 +121,9 @@ concise **Review brief** for local IDE review:
 - **Behavior proof:** 1–2 lines on what CI and `pr-review` verified plus a quick
   way to confirm observable behavior if applicable.
 - **Code to inspect (Tier 1 only):** Clickable local file and line-range links
-  for the 1–2 high-risk files that need human eyes. Omit on Tier 2 PRs so the
-  user can approve without reading diffs.
+  for every changed Tier 1 high-risk file that needs human eyes (never omit one
+  behind a file-count cap). Omit on Tier 2 PRs so the user can approve without
+  reading diffs.
 
 ## Code Review Rules
 
