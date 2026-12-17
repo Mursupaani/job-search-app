@@ -10,13 +10,15 @@ WORKDIR /app
 COPY server/package.json server/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 
-FROM node-base AS web-build
+FROM node-base AS web-dev-deps
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
-COPY web/tsconfig.json web/vite.config.ts web/index.html ./
+
+FROM web-dev-deps AS web-build
+COPY web/tsconfig.json web/tsconfig.app.json web/vite.config.ts web/index.html ./
 COPY web/src ./src
-RUN npm run typecheck && npm run build
+RUN npm run typecheck:app && npm run build
 
 FROM server-runtime-deps AS app
 RUN apt-get update \
@@ -43,5 +45,12 @@ FROM server-dev-deps AS server-typecheck
 COPY server/tsconfig.json ./
 COPY server/src ./src
 COPY server/tests ./tests
+USER node
+CMD ["npm", "run", "typecheck"]
+
+FROM web-dev-deps AS web-typecheck
+COPY web/tsconfig.json web/tsconfig.app.json web/vite.config.ts ./
+COPY web/src ./src
+COPY web/tests ./tests
 USER node
 CMD ["npm", "run", "typecheck"]

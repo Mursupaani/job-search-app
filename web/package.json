@@ -7,6 +7,7 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@types/node": "26.6.12",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
@@ -15,7 +16,8 @@
   },
   "scripts": {
     "test": "node --test tests/*.test.ts",
-    "typecheck": "tsc",
+    "typecheck": "tsc -p tsconfig.app.json && tsc",
+    "typecheck:app": "tsc -p tsconfig.app.json",
     "build": "vite build"
   }
 }
