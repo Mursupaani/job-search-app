@@ -76,21 +76,39 @@ merging the PR should close issue 123. The workflow opens the PR as the
 GitHub Actions bot so the maintainer can approve it. A local `gh pr create`
 uses the signed-in account and can prevent that account from approving.
 If the workflow fails, diagnose it and retry through the bot. After opening,
-verify the bot author and the intended issue link on the published PR.
+verify the bot author, intended issue link, and any file links on the published
+PR.
 
-In every PR body, declare the **Review tier** (`Tier 1 — code review` or
-`Tier 2 — behavior & design sign-off`) with the reason and any linked Design
-Note / ADR, plus **Behavior proof** summarizing the CI or local evidence that
-verifies observable behavior. Include **Design choices / deviations** when the
-PR makes an architectural or systems design choice or deviates from the
-approved design (omit on trivial changes with none). On **Tier 1** PRs,
-include a short **Reading guide** splitting changed files into **Start here**
-(every changed Tier 1 high-risk file, never omitting one) and **Supporting**
-(tests, docs, CI) with a one-line note on each (using repository-relative paths,
-never local machine paths); on **Tier 2** PRs, omit the file-by-file reading
-guide and give a 1–2 line scope summary instead. Keep each Tier 1 PR scoped to
-one cohesive high-risk concern rather than bundling unrelated Tier 1 areas or
-mixing Tier 1 changes into large Tier 2 feature PRs.
+In every PR body:
+
+- Open with the issue link and a concise **Summary** (1–2 sentences explaining
+  *what* changed and *why*, so readers understand the motivation without
+  clicking through to the issue or ADR).
+- Declare the **Review tier** (`Tier 1 — code review` or
+  `Tier 2 — behavior & design sign-off`) with the reason and any linked Design
+  Note / ADR. For repository files referenced in a PR body, use full GitHub
+  `blob` URLs or plain backticked repository-relative paths—never relative
+  Markdown links (`[doc](docs/...)`), which GitHub resolves under `/pull/` and
+  turns into 404s.
+- Include **Breaking / workflow impact** (1–2 bullets) whenever the PR changes
+  local setup, required `.env` variables, Docker/Compose targets, CLI commands,
+  or TLS/auth flows (omit when there is none).
+- Include **Behavior proof** summarizing the CI or local evidence that verifies
+  observable behavior.
+- Include **Design choices / deviations** focused on architectural rationale,
+  trade-offs, or deviations from the approved design (omit on trivial changes
+  with none).
+- On **Tier 1** PRs, include a short **Reading guide** splitting changed files
+  into **Start here** (every changed Tier 1 high-risk file, never omitting one)
+  and **Supporting** (tests, docs, CI) with a one-line pointer per file using
+  plain repository-relative paths (never local machine paths), avoiding
+  repetition of rationale already covered in **Design choices / deviations**. On
+  **Tier 2** PRs, omit the file-by-file reading guide and give a 1–2 line scope
+  summary instead.
+
+Keep each Tier 1 PR scoped to one cohesive high-risk concern rather than
+bundling unrelated Tier 1 areas or mixing Tier 1 changes into large Tier 2
+feature PRs.
 
 Before publishing each revision, inspect the exact files and filenames being
 published for the personal information and secrets described below. Open
