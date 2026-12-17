@@ -44,6 +44,10 @@ jobs:
         run: |
           typecheck_image=$(docker build --quiet --file server/Dockerfile --target server-typecheck .)
           docker run --rm "$typecheck_image"
+      - name: Typecheck web
+        run: |
+          typecheck_image=$(docker build --quiet --file server/Dockerfile --target web-typecheck .)
+          docker run --rm "$typecheck_image"
       - name: Test saving job postings in PostgreSQL
         run: bash db/test-postgresql.sh
       - name: Test verifying an account password in PostgreSQL
