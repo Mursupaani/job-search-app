@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$repo_root"
+
+if env -u POSTGRES_PASSWORD docker compose --env-file /dev/null config >/dev/null 2>&1; then
+    echo "Expected docker compose config to fail when POSTGRES_PASSWORD is unset." >&2
+    exit 1
+fi
+
+tmp_dir=$(mktemp -d)
+project_suffix=$(printf '%s' "${tmp_dir##*/}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9-')
+export COMPOSE_PROJECT_NAME="job-search-test-${project_suffix}"
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+export POSTGRES_PASSWORD
+
+compose() {
+    docker compose --env-file /dev/null "$@"
+}
+
+cleanup() {
+    compose down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
+    rm -rf "$tmp_dir"
+}
+trap cleanup EXIT
+
+if ! compose up --build --wait --wait-timeout 90; then
+    compose logs >&2 || true
+    exit 1
+fi
+
+postgres_id=$(compose ps -q postgres)
+if [[ -z "$postgres_id" ]]; then
+    echo "PostgreSQL container is not running." >&2
+    exit 1
+fi
+published_ports=$(docker inspect --format '{{range $port, $bindings := .NetworkSettings.Ports}}{{if $bindings}}{{$port}} {{end}}{{end}}' "$postgres_id")
+if [[ -n "$published_ports" ]]; then
+    echo "Unexpected published ports on postgres container: $published_ports" >&2
+    exit 1
+fi
+postgres_networks=$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$postgres_id")
+if [[ "$postgres_networks" != "${COMPOSE_PROJECT_NAME}_internal " ]]; then
+    echo "Expected postgres to attach only to internal network, got: $postgres_networks" >&2
+    exit 1
+fi
+
+migrate_id=$(compose ps -a -q migrate)
+if [[ -z "$migrate_id" ]]; then
+    echo "Migration container was not created." >&2
+    exit 1
+fi
+migrate_exit=$(docker inspect --format '{{.State.ExitCode}}' "$migrate_id")
+if [[ "$migrate_exit" != "0" ]]; then
+    echo "Expected migrate container exit code 0, got $migrate_exit" >&2
+    compose logs migrate >&2 || true
+    exit 1
+fi
+
+compose exec -T app sh -ec '
+    for path in tests exercise db src/local-auth-server.ts src/auth-check-form.html src/auth-check-form.js node_modules/typescript node_modules/@types; do
+        if test -e "$path"; then
+            echo "Test, exercise, migration, or dev-only path found in app container: $path" >&2
+            exit 1
+        fi
+    done
+    for required_path in src/app-server.ts src/db.ts web-dist/index.html; do
+        if test ! -e "$required_path"; then
+            echo "Required product path missing from app container: $required_path" >&2
+            exit 1
+        fi
+    done
+'
+
+compose exec -T app cat /tmp/job-search-tls/cert.pem > "$tmp_dir/cert.pem"
+
+health_body=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    https://127.0.0.1:3000/health)
+if [[ "$health_body" != '{"status":"ok"}' ]]; then
+    echo "Unexpected /health response: $health_body" >&2
+    exit 1
+fi
+
+root_html=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    https://127.0.0.1:3000/)
+if [[ "$root_html" != *'<div id="root"></div>'* ]]; then
+    echo "Unexpected / HTML response." >&2
+    exit 1
+fi
+
+session_body=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    https://127.0.0.1:3000/auth/session)
+if [[ "$session_body" != '{"authenticated":false}' ]]; then
+    echo "Unexpected /auth/session response: $session_body" >&2
+    exit 1
+fi
+
+auth_check_status=$(curl --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    --output /dev/null --write-out '%{http_code}' --request POST \
+    https://127.0.0.1:3000/auth/check)
+if [[ "$auth_check_status" != "404" ]]; then
+    echo "Expected 404 for POST /auth/check, got $auth_check_status" >&2
+    exit 1
+fi
+
+for retired_path in /auth/check-form /auth/check-form.js /auth/signed-in; do
+    retired_status=$(curl --silent --show-error --cacert "$tmp_dir/cert.pem" \
+        --output /dev/null --write-out '%{http_code}' \
+        "https://127.0.0.1:3000${retired_path}")
+    if [[ "$retired_status" != "404" ]]; then
+        echo "Expected 404 for GET $retired_path, got $retired_status" >&2
+        exit 1
+    fi
+done
+
+seed_output=$(compose run --rm --build seed-fictional-account)
+fictional_username=$(printf '%s\n' "$seed_output" | awk -F': ' '/^Fictional username: / { print $2; exit }')
+fictional_password=$(printf '%s\n' "$seed_output" | awk -F': ' '/^Disposable password: / { print $2; exit }')
+if [[ ! "$fictional_username" =~ ^[a-z0-9-]+$ || ! "$fictional_password" =~ ^[A-Za-z0-9_-]+$ ]]; then
+    echo "Failed to parse seeded fictional account credentials." >&2
+    exit 1
+fi
+
+sign_in_status=$(printf '{"identifier":"%s","password":"%s"}' "$fictional_username" "$fictional_password" | \
+    curl --silent --show-error --cacert "$tmp_dir/cert.pem" \
+        --cookie-jar "$tmp_dir/cookies.txt" \
+        --output /dev/null --write-out '%{http_code}' \
+        -H 'Origin: https://127.0.0.1:3000' \
+        -H 'Content-Type: application/json' \
+        --data-binary @- \
+        https://127.0.0.1:3000/auth/sign-in)
+if [[ "$sign_in_status" != "204" ]]; then
+    echo "Expected 204 on sign-in, got $sign_in_status" >&2
+    exit 1
+fi
+
+create_status=$(curl --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    --cookie "$tmp_dir/cookies.txt" \
+    --dump-header "$tmp_dir/create-headers.txt" \
+    --output "$tmp_dir/create-body.json" \
+    --write-out '%{http_code}' \
+    -H 'Origin: https://127.0.0.1:3000' \
+    -H 'Content-Type: application/json' \
+    -d '{"originalText":"Fictional Compose persistence check","sourceUrl":"https://jobs.example.test/compose-1"}' \
+    https://127.0.0.1:3000/api/postings)
+if [[ "$create_status" != "201" ]]; then
+    echo "Expected 201 creating posting, got $create_status" >&2
+    exit 1
+fi
+
+posting_location=$(tr -d '\r' < "$tmp_dir/create-headers.txt" | awk 'tolower($1) == "location:" { print $2; exit }')
+if [[ ! "$posting_location" =~ ^/api/postings/[0-9]+$ ]]; then
+    echo "Unexpected Location header: $posting_location" >&2
+    exit 1
+fi
+
+created_body=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    --cookie "$tmp_dir/cookies.txt" \
+    "https://127.0.0.1:3000${posting_location}")
+if [[ "$created_body" != *'Fictional Compose persistence check'* ]]; then
+    echo "Expected saved posting body before restart." >&2
+    exit 1
+fi
+
+compose down
+if ! compose up --wait --wait-timeout 90; then
+    compose logs >&2 || true
+    exit 1
+fi
+
+migrate_id_after=$(compose ps -a -q migrate)
+migrate_exit_after=$(docker inspect --format '{{.State.ExitCode}}' "$migrate_id_after")
+if [[ "$migrate_exit_after" != "0" ]]; then
+    echo "Expected idempotent migrate exit code 0 after restart, got $migrate_exit_after" >&2
+    compose logs migrate >&2 || true
+    exit 1
+fi
+
+compose exec -T app cat /tmp/job-search-tls/cert.pem > "$tmp_dir/cert-after-restart.pem"
+if cmp -s "$tmp_dir/cert.pem" "$tmp_dir/cert-after-restart.pem"; then
+    echo "Expected ephemeral TLS certificate to regenerate across container restart." >&2
+    exit 1
+fi
+
+session_after=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+    --cookie "$tmp_dir/cookies.txt" \
+    https://127.0.0.1:3000/auth/session)
+if [[ "$session_after" != *'"authenticated":true'* ]]; then
+    echo "Expected session to persist across restart, got: $session_after" >&2
+    exit 1
+fi
+
+reopened_body=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+    --cookie "$tmp_dir/cookies.txt" \
+    "https://127.0.0.1:3000${posting_location}")
+if [[ "$reopened_body" != *'Fictional Compose persistence check'* ]]; then
+    echo "Expected saved posting to persist across restart." >&2
+    exit 1
+fi

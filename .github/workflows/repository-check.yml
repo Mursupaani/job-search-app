@@ -12,7 +12,7 @@ jobs:
   smoke:
     name: Repository smoke check
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -51,55 +51,5 @@ jobs:
         run: bash db/test-postgresql.sh --verify-password
       - name: Test the product app image over HTTPS
         run: bash db/test-postgresql.sh --app-check
-      - name: Test the local HTTPS container
-        run: |
-          cert_dir=$(mktemp -d)
-          trap 'docker compose down; rm -rf "$cert_dir"' EXIT
-          if ! docker compose up --build --wait --wait-timeout 60; then
-            docker compose logs server
-            exit 1
-          fi
-          docker compose exec -T server sh -ec '
-            for path in tests exercise db web-dist src/app-server.ts src/local-auth-server.ts src/auth-check.ts src/auth-check-form.html src/auth-check-form.js src/db.ts src/local-session.ts src/job-postings.ts src/web-assets.ts node_modules/typescript node_modules/@types; do
-              if test -e "$path"; then
-                echo "Test, exercise, or app path found in the default server image: $path" >&2
-                exit 1
-              fi
-            done
-          '
-          docker compose cp server:/tmp/job-search-tls/cert.pem "$cert_dir/cert.pem"
-          body=$(curl --fail --silent --show-error --cacert "$cert_dir/cert.pem" \
-            https://127.0.0.1:3000/health)
-          test "$body" = '{"status":"ok"}'
-          for web_path in / /assets/index.js; do
-            web_status=$(curl --silent --show-error --cacert "$cert_dir/cert.pem" \
-              --output /dev/null --write-out '%{http_code}' \
-              "https://127.0.0.1:3000${web_path}")
-            test "$web_status" = 404
-          done
-          auth_status=$(curl --silent --show-error --cacert "$cert_dir/cert.pem" \
-            --output /dev/null --write-out '%{http_code}' --request POST \
-            https://127.0.0.1:3000/auth/check)
-          test "$auth_status" = 404
-          for asset in check-form check-form.js signed-in session; do
-            asset_status=$(curl --silent --show-error --cacert "$cert_dir/cert.pem" \
-              --output /dev/null --write-out '%{http_code}' \
-              "https://127.0.0.1:3000/auth/$asset")
-            test "$asset_status" = 404
-          done
-          for action in sign-in sign-out; do
-            action_status=$(curl --silent --show-error --cacert "$cert_dir/cert.pem" \
-              --output /dev/null --write-out '%{http_code}' --request POST \
-              "https://127.0.0.1:3000/auth/$action")
-            test "$action_status" = 404
-          done
-          for posting_path in /api/postings /api/postings/1; do
-            posting_get_status=$(curl --silent --show-error --cacert "$cert_dir/cert.pem" \
-              --output /dev/null --write-out '%{http_code}' \
-              "https://127.0.0.1:3000${posting_path}")
-            test "$posting_get_status" = 404
-          done
-          posting_post_status=$(curl --silent --show-error --cacert "$cert_dir/cert.pem" \
-            --output /dev/null --write-out '%{http_code}' --request POST \
-            https://127.0.0.1:3000/api/postings)
-          test "$posting_post_status" = 404
+      - name: Test the Docker Compose app stack
+        run: bash db/test-compose.sh

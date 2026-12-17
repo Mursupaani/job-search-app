@@ -47,12 +47,18 @@ if [[ "$mode" == --browser-app ]]; then
     https_host=0.0.0.0
 fi
 
+postgres_image=$(awk '/^x-postgres-image:/ { print $NF; exit }' "$repo_root/compose.yaml")
+if [[ "$postgres_image" != postgres:*@sha256:* ]]; then
+    echo "Expected pinned x-postgres-image in compose.yaml, got: $postgres_image" >&2
+    exit 1
+fi
+
 container=$(docker run --detach --rm "${network_args[@]}" \
     --mount "type=bind,source=$repo_root/db/migrations,target=/migrations,readonly" \
     --mount "type=bind,source=$repo_root/db/apply-migrations.sh,target=/usr/local/bin/apply-migrations.sh,readonly" \
     --env POSTGRES_HOST_AUTH_METHOD=trust \
     --env POSTGRES_DB=job_search_test \
-    postgres:19.0@sha256:bb6e70add742cd868fb62cb3b2f67d1dd2bdd2b65a521e778420748753687c60 \
+    "$postgres_image" \
     -c listen_addresses=127.0.0.1)
 
 # The image starts a temporary socket-only server to initialize the database.
