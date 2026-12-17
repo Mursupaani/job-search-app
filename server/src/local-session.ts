@@ -99,29 +99,6 @@ export async function getSessionStatus(request: IncomingMessage, response: Serve
   }
 }
 
-export async function showSignedInPage(request: IncomingMessage, response: ServerResponse): Promise<void> {
-  response.setHeader("Cache-Control", "no-store");
-  if (request.method !== "GET") {
-    response.writeHead(405, { Allow: "GET" }).end();
-    return;
-  }
-
-  try {
-    const session = await runWithSession(request, async () => true);
-    if (!session.authenticated) {
-      response.writeHead(401).end("Sign in first.");
-      return;
-    }
-    response.writeHead(200, {
-      "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'",
-      "X-Content-Type-Options": "nosniff",
-    }).end('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Signed in</title><main><h1>Signed in</h1><form method="post" action="/auth/sign-out"><button>Sign out</button></form></main></html>');
-  } catch {
-    response.writeHead(500).end("Could not check the session.");
-  }
-}
-
 function acceptsJson(request: IncomingMessage): boolean {
   const accept = request.headers.accept;
   if (!accept) {
@@ -132,7 +109,11 @@ function acceptsJson(request: IncomingMessage): boolean {
     .some((part) => part.split(";", 1)[0].trim().toLowerCase() === "application/json");
 }
 
-export async function signOut(request: IncomingMessage, response: ServerResponse): Promise<void> {
+export async function signOut(
+  request: IncomingMessage,
+  response: ServerResponse,
+  redirectLocation = "/",
+): Promise<void> {
   response.setHeader("Cache-Control", "no-store");
   if (request.method !== "POST") {
     response.writeHead(405, { Allow: "POST" }).end();
@@ -173,7 +154,7 @@ export async function signOut(request: IncomingMessage, response: ServerResponse
   }
 
   response.writeHead(303, {
-    Location: "/auth/check-form",
+    Location: redirectLocation,
     "Set-Cookie": clearedCookie,
   }).end();
 }

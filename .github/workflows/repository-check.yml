@@ -43,17 +43,16 @@ jobs:
             npm test
       - name: Typecheck server
         run: |
-          test_image=$(docker build --quiet --file server/Dockerfile --target auth-check-tests .)
-          docker run --rm \
-            --mount "type=bind,source=$GITHUB_WORKSPACE/server/tsconfig.json,target=/app/tsconfig.json,readonly" \
-            "$test_image" \
-            npm run typecheck
+          typecheck_image=$(docker build --quiet --file server/Dockerfile --target server-typecheck .)
+          docker run --rm "$typecheck_image"
       - name: Test saving job postings in PostgreSQL
         run: bash db/test-postgresql.sh
       - name: Test verifying an account password in PostgreSQL
         run: bash db/test-postgresql.sh --verify-password
       - name: Test checking credentials and signing in over HTTPS
         run: bash db/test-postgresql.sh --auth-check
+      - name: Test the product app image over HTTPS
+        run: bash db/test-postgresql.sh --app-check
       - name: Test the local HTTPS container
         run: |
           cert_dir=$(mktemp -d)
@@ -63,9 +62,9 @@ jobs:
             exit 1
           fi
           docker compose exec -T server sh -ec '
-            for path in tests web-dist src/local-auth-server.ts src/auth-check.ts src/auth-check-form.html src/auth-check-form.js src/local-session.ts src/job-postings.ts src/web-assets.ts; do
+            for path in tests exercise web-dist src/app-server.ts src/local-auth-server.ts src/auth-check.ts src/auth-check-form.html src/auth-check-form.js src/local-session.ts src/job-postings.ts src/web-assets.ts node_modules/typescript node_modules/@types; do
               if test -e "$path"; then
-                echo "Test or exercise path found in the default server image: $path" >&2
+                echo "Test, exercise, or app path found in the default server image: $path" >&2
                 exit 1
               fi
             done
