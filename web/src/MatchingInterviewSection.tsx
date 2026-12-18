@@ -1185,6 +1185,9 @@ export function MatchingInterviewSection({
                         row.item.input.status === "unsure"
                           ? "unsure"
                           : (String(row.item.input.preferenceValue ?? 0) as InterviewScaleAnswer);
+                      const missingNumericBounds =
+                        row.item.input.valueType === "numeric_range" &&
+                        (row.item.input.targetValue === null || row.item.input.zeroScoreValue === null);
                       return (
                         <tr key={row.key}>
                           <td>
@@ -1237,13 +1240,22 @@ export function MatchingInterviewSection({
                                 }
                               >
                                 {PREFERENCE_SCALE_OPTIONS.map((opt) => (
-                                  <option key={opt.value} value={String(opt.value)}>
+                                  <option
+                                    key={opt.value}
+                                    value={String(opt.value)}
+                                    disabled={missingNumericBounds && opt.value !== 0}
+                                  >
                                     {opt.label} ({formatDecimalValue(opt.value)})
                                   </option>
                                 ))}
                                 <option value="unsure">I&apos;m not sure yet</option>
                               </select>
                               <span className="field-hint">{row.suggestedSummary}</span>
+                              {missingNumericBounds && (
+                                <span className="field-hint">
+                                  Go back to Practical fit to set differing target and zero-score bounds before activating this numeric criterion.
+                                </span>
+                              )}
                             </div>
                           </td>
                         </tr>

@@ -1382,6 +1382,37 @@ function parseScaleAnswer(
   return { status: "decided", preferenceValue: num as PreferenceScaleValue };
 }
 
+function resolveNumericRangeBounds(
+  rawTarget: string,
+  rawZero: string,
+  targetLabel: string,
+  zeroLabel: string,
+  existing: PreferenceRecord | undefined,
+): { targetValue: number | null; zeroScoreValue: number | null } {
+  const targetParsed = parseDecimalInput(rawTarget, {
+    min: 0,
+    max: 1_000_000_000,
+    fieldLabel: targetLabel,
+  });
+  const zeroParsed = parseDecimalInput(rawZero, {
+    min: 0,
+    max: 1_000_000_000,
+    fieldLabel: zeroLabel,
+  });
+  if (targetParsed.ok && zeroParsed.ok && targetParsed.value !== zeroParsed.value) {
+    return { targetValue: targetParsed.value, zeroScoreValue: zeroParsed.value };
+  }
+  if (
+    existing &&
+    existing.targetValue !== null &&
+    existing.zeroScoreValue !== null &&
+    existing.targetValue !== existing.zeroScoreValue
+  ) {
+    return { targetValue: existing.targetValue, zeroScoreValue: existing.zeroScoreValue };
+  }
+  return { targetValue: null, zeroScoreValue: null };
+}
+
 export function buildInterviewSuggestions(
   answers: InterviewAnswers,
   scope: InterviewScope,
@@ -1523,20 +1554,16 @@ export function buildInterviewSuggestions(
     const salaryScale = parseScaleAnswer(answers.salaryScale);
     if (salaryScale) {
       const existing = findExistingPreference(currentPreferences, "core_practical", "Base salary", "salary");
-      const targetParsed = parseDecimalInput(answers.salaryTarget, {
-        min: 0,
-        max: 1_000_000_000,
-        fieldLabel: "Salary target",
-      });
-      const zeroParsed = parseDecimalInput(answers.salaryZero, {
-        min: 0,
-        max: 1_000_000_000,
-        fieldLabel: "Salary floor",
-      });
-      const validRange =
-        targetParsed.ok && zeroParsed.ok && targetParsed.value !== zeroParsed.value;
+      const bounds = resolveNumericRangeBounds(
+        answers.salaryTarget,
+        answers.salaryZero,
+        "Salary target",
+        "Salary floor",
+        existing,
+      );
+      const hasBounds = bounds.targetValue !== null && bounds.zeroScoreValue !== null;
       const effectiveStatus =
-        salaryScale.status === "decided" && salaryScale.preferenceValue !== 0 && !validRange
+        salaryScale.status === "decided" && salaryScale.preferenceValue !== 0 && !hasBounds
           ? "unsure"
           : salaryScale.status;
       const effectiveValue = effectiveStatus === "unsure" ? null : salaryScale.preferenceValue;
@@ -1554,8 +1581,8 @@ export function buildInterviewSuggestions(
           preferenceValue: effectiveValue,
           multiplier: existing ? existing.multiplier : 1,
           valueType: "numeric_range",
-          targetValue: validRange && effectiveValue !== 0 && effectiveStatus === "decided" ? targetParsed.value : null,
-          zeroScoreValue: validRange && effectiveValue !== 0 && effectiveStatus === "decided" ? zeroParsed.value : null,
+          targetValue: bounds.targetValue,
+          zeroScoreValue: bounds.zeroScoreValue,
           numericUnit: unitTrimmed !== "" ? unitTrimmed.slice(0, 40) : null,
           categoryRatings: null,
           notes: existing ? existing.notes : null,
@@ -1619,20 +1646,16 @@ export function buildInterviewSuggestions(
         "Commute time",
         "location_commute",
       );
-      const targetParsed = parseDecimalInput(answers.commuteTarget, {
-        min: 0,
-        max: 1_000_000_000,
-        fieldLabel: "Preferred commute",
-      });
-      const zeroParsed = parseDecimalInput(answers.commuteZero, {
-        min: 0,
-        max: 1_000_000_000,
-        fieldLabel: "Max commute",
-      });
-      const validRange =
-        targetParsed.ok && zeroParsed.ok && targetParsed.value !== zeroParsed.value;
+      const bounds = resolveNumericRangeBounds(
+        answers.commuteTarget,
+        answers.commuteZero,
+        "Preferred commute",
+        "Max commute",
+        existing,
+      );
+      const hasBounds = bounds.targetValue !== null && bounds.zeroScoreValue !== null;
       const effectiveStatus =
-        commuteScale.status === "decided" && commuteScale.preferenceValue !== 0 && !validRange
+        commuteScale.status === "decided" && commuteScale.preferenceValue !== 0 && !hasBounds
           ? "unsure"
           : commuteScale.status;
       const effectiveValue = effectiveStatus === "unsure" ? null : commuteScale.preferenceValue;
@@ -1649,8 +1672,8 @@ export function buildInterviewSuggestions(
           preferenceValue: effectiveValue,
           multiplier: existing ? existing.multiplier : 1,
           valueType: "numeric_range",
-          targetValue: validRange && effectiveValue !== 0 && effectiveStatus === "decided" ? targetParsed.value : null,
-          zeroScoreValue: validRange && effectiveValue !== 0 && effectiveStatus === "decided" ? zeroParsed.value : null,
+          targetValue: bounds.targetValue,
+          zeroScoreValue: bounds.zeroScoreValue,
           numericUnit: "minutes",
           categoryRatings: null,
           notes: existing ? existing.notes : null,

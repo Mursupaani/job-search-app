@@ -499,3 +499,69 @@ test("side-by-side diff helpers, confirm payload builder, and draft serializatio
   assert.equal(restored.answers.interestsPreset, "close");
   assert.equal(restored.answers.scaleResponses.ui_pages, "1");
 });
+
+test("buildInterviewSuggestions preserves valid numeric_range bounds on unsure/0 answers and falls back when bounds are invalid", () => {
+  const currentSettings = createDefaultMatchingSettings();
+  const existingSalary: PreferenceRecord = {
+    id: 42,
+    pool: "core_practical",
+    label: "Base salary",
+    criterionKey: "salary",
+    status: "decided",
+    preferenceValue: 1,
+    multiplier: 1,
+    valueType: "numeric_range",
+    targetValue: 4000,
+    zeroScoreValue: 3000,
+    numericUnit: "EUR/month",
+    categoryRatings: null,
+    notes: null,
+    sortOrder: 0,
+    source: "interview",
+    createdAt: "2026-12-18T10:00:00.000Z",
+    updatedAt: "2026-12-18T10:00:00.000Z",
+  };
+
+  // Case 1: scale is "0" (No preference) with valid bounds -> keeps bounds so Review can activate safely.
+  const noPrefAnswers = createInitialInterviewAnswers("practical_fit");
+  noPrefAnswers.salaryScale = "0";
+  noPrefAnswers.salaryTarget = "4500";
+  noPrefAnswers.salaryZero = "3200";
+  const noPrefRes = buildInterviewSuggestions(noPrefAnswers, "practical_fit", currentSettings, []);
+  const noPrefSalary = noPrefRes.suggestedPreferences.find((p) => p.key === "salary");
+  assert.ok(noPrefSalary);
+  assert.equal(noPrefSalary.input.status, "decided");
+  assert.equal(noPrefSalary.input.preferenceValue, 0);
+  assert.equal(noPrefSalary.input.targetValue, 4500);
+  assert.equal(noPrefSalary.input.zeroScoreValue, 3200);
+
+  // Case 2: active scale with equal bounds and no existing preference -> downgrades to unsure with null bounds.
+  const badBoundsAnswers = createInitialInterviewAnswers("practical_fit");
+  badBoundsAnswers.commuteScale = "1";
+  badBoundsAnswers.commuteTarget = "30";
+  badBoundsAnswers.commuteZero = "30";
+  const badBoundsRes = buildInterviewSuggestions(badBoundsAnswers, "practical_fit", currentSettings, []);
+  const badCommute = badBoundsRes.suggestedPreferences.find((p) => p.key === "location_commute");
+  assert.ok(badCommute);
+  assert.equal(badCommute.input.status, "unsure");
+  assert.equal(badCommute.input.preferenceValue, null);
+  assert.equal(badCommute.input.targetValue, null);
+  assert.equal(badCommute.input.zeroScoreValue, null);
+
+  // Case 3: unsure scale with invalid draft bounds falls back to existing valid bounds if present.
+  const fallbackAnswers = createInitialInterviewAnswers("practical_fit");
+  fallbackAnswers.salaryScale = "unsure";
+  fallbackAnswers.salaryTarget = "3500";
+  fallbackAnswers.salaryZero = "3500";
+  const fallbackRes = buildInterviewSuggestions(
+    fallbackAnswers,
+    "practical_fit",
+    currentSettings,
+    [existingSalary],
+  );
+  const fallbackSalary = fallbackRes.suggestedPreferences.find((p) => p.key === "salary");
+  assert.ok(fallbackSalary);
+  assert.equal(fallbackSalary.input.status, "unsure");
+  assert.equal(fallbackSalary.input.targetValue, 4000);
+  assert.equal(fallbackSalary.input.zeroScoreValue, 3000);
+});

@@ -5,6 +5,7 @@ import {
   applyEssentialBonusRatio,
   computeEssentialBonusRatio,
   formatDecimalValue,
+  parseDecimalInput,
   settingsToDraft,
   validateSettingsDraft,
   type MatchingSettings,
@@ -380,15 +381,30 @@ export function MatchingSettingsSection({
                     ...current,
                     benefitsMode: nextMode,
                     benefitsMaxBonus:
-                      nextMode === "weighted" && fieldErrors.benefitsMaxBonus
+                      nextMode === "weighted" &&
+                      !parseDecimalInput(current.benefitsMaxBonus, {
+                        min: 0,
+                        max: 0.5,
+                        fieldLabel: "Benefits max bonus",
+                      }).ok
                         ? formatDecimalValue(settings.benefitsMaxBonus)
                         : current.benefitsMaxBonus,
                     practicalCoreWeight:
-                      nextMode === "capped_bonus" && fieldErrors.practicalCoreWeight
+                      nextMode === "capped_bonus" &&
+                      !parseDecimalInput(current.practicalCoreWeight, {
+                        min: 0,
+                        max: 1000,
+                        fieldLabel: "Core practical weight",
+                      }).ok
                         ? formatDecimalValue(settings.practicalCoreWeight)
                         : current.practicalCoreWeight,
                     practicalBenefitsWeight:
-                      nextMode === "capped_bonus" && fieldErrors.practicalBenefitsWeight
+                      nextMode === "capped_bonus" &&
+                      !parseDecimalInput(current.practicalBenefitsWeight, {
+                        min: 0,
+                        max: 1000,
+                        fieldLabel: "Benefits weight",
+                      }).ok
                         ? formatDecimalValue(settings.practicalBenefitsWeight)
                         : current.practicalBenefitsWeight,
                   }));
