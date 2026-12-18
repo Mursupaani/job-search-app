@@ -49,6 +49,10 @@ Status: approved for writing on 18 November 2026.
 - Use the initial interview to suggest personalized weights and practical
   preference values as well as score minimums. Let the user adjust the
   suggestions before confirming them.
+- Store no historical interview transcripts. Keep unsaved in-progress answers
+  only in browser memory; an explicit **Save & continue later** action persists
+  a single server-side draft per account and clears it automatically on
+  **Confirm & save** or **Discard**.
 - Offer a short follow-up interview when a posting introduces a relevant
   new factor or the assessment needs an answer about the user's experience
   or preferences. Recognize equivalent wording so the app can reuse an
@@ -56,6 +60,11 @@ Status: approved for writing on 18 November 2026.
   confirmed preferences in settings for future assessments.
   When a posting names a skill and the profile lacks evidence, ask about
   the user's experience with it, save the confirmed career fact, and re-score.
+  When a posting lists a benefit the user has not saved before, prompt the
+  user for its preference level (using the standard scale including
+  **No preference** and **I'm not sure yet**), save it in the `benefits` pool
+  so equivalent wording is recognized and reused on future postings without
+  re-asking, and re-score.
   See [rollout](../HARNESS.md#after-the-first-milestone) for timing.
 - For preference questions, offer **No preference** and **I'm not sure yet**.
   Treat unanswered or undecided factors as **Unknown** and flag them for
@@ -95,53 +104,87 @@ Status: approved for writing on 18 November 2026.
   **No preference** out of scoring.
 - Let the user edit the multiplier in **Matching settings** to change how
   much the criterion counts without changing whether they want or avoid it.
-- Before saving, compare the final weight magnitudes within each direction.
+- Before saving, compare the final weight magnitudes within each direction
+  independently inside each of the six fixed scoring pools (`day_to_day`,
+  `role`, `company_and_team`, `industry`, `core_practical`, and `benefits`),
+  allowing unlimited custom preferences inside each pool. Exclude preferences
+  marked **No preference**, **I'm not sure yet**, or weighted zero (`0`).
   A mild preference may equal the weight of a strong preference in the same
-  direction but may not exceed it. Apply this rule to preferences both to
-  have and to avoid. If the rule fails, prevent saving, explain which weights
-  conflict, and show the highest multiplier allowed for the mild preference.
+  pool and direction but may not exceed it. Apply this rule to preferences
+  both to have and to avoid. If the rule fails, prevent saving, explain which
+  weights conflict, and show the highest multiplier allowed for the mild
+  preference.
 
 ## Interests scoring
 
-- During the setup interview, ask how much day-to-day work, role, and industry
-  matter to the user. Suggest a decimal weight for each and briefly explain the
-  suggestions. Let the user adjust the weights before confirming them.
-- Assign each interest preference to one of three dimensions. **Day-to-day
-  work** covers activities like building features and reviewing code. **Role**
-  covers responsibilities, autonomy, and opportunities to grow, such as
-  mentorship. **Industry** covers the kinds of products, problems, or sectors
-  the user wants to work on.
+- During the setup interview, ask how much each of the four interests
+  dimensions matters to the user. Suggest a decimal weight for each and
+  briefly explain the suggestions. Let the user adjust the weights before
+  confirming them.
+- Assign each interest preference to one of four fixed dimension pools, with
+  unlimited custom preferences inside each:
+  - **Day-to-day work** (`day_to_day`) covers day-to-day tasks, workflows, and
+    preferred or avoided tech stack and tools.
+  - **Role** (`role`) covers target role, responsibilities, autonomy, scope,
+    and career growth.
+  - **Company and team** (`company_and_team`) covers mentorship, onboarding,
+    code reviews, team vs. sole developer, company size/stage, and product vs.
+    consultancy.
+  - **Industry** (`industry`) covers products, problems, sectors, and domains.
 - Rate each preference from 0.0 to 1.0 and explain the rating using details
   from the posting. Calculate each dimension's score as the weighted average
   of its preference ratings. Calculate the overall interests score as the
   weighted average of the dimension scores using the dimension weights.
 - Default to 1.0 for a clear fit, 0.5 for a partial fit, and 0.0 for a
-  clear mismatch across all three dimensions. If there is too little
+  clear mismatch across all four dimensions. If there is too little
   information to assign a rating, mark it **Unknown**.
 - Let the user edit the three decimal ratings in **Matching settings**.
   Require each value to stay within 0.0 to 1.0. A clear fit must score at
   least as high as a partial fit, and a partial fit at least as high as a
   clear mismatch.
-- Exclude preferences marked **No preference** or weighted zero. Exclude
-  dimensions with no active preferences or a weight of zero. If no active
-  dimension remains, show **Not applicable** and skip the interests minimum.
-  If an active preference is unclear, show a score range and flag it for
-  review if the uncertainty could change whether the posting qualifies.
+- Exclude preferences marked **No preference**, **I'm not sure yet** (when
+  calculating decided weights), or weighted zero (`0`). Exclude dimensions with
+  no active preferences or a weight of zero. If no active dimension remains,
+  show **Not applicable** and skip the interests minimum. If an active or
+  unsure preference makes the score range cross a minimum or leaves a dimension
+  unclear, show a score range and flag it for review if the uncertainty could
+  change whether the posting qualifies.
 
 ## Practical fit scoring
 
+- Organize practical fit into two fixed sub-dimension pools with unlimited
+  custom preferences inside each:
+  - **Core practical** (`core_practical`): salary, location and commute, work
+    arrangement, travel, working languages, contract type, and seniority.
+  - **Benefits** (`benefits`): perks (for example, gym, lunch voucher, or
+    company car).
 - Rate practical preferences from 0.0 to 1.0. Use the setup interview to
   identify the factors that matter to the user and suggest preference levels.
-  Calculate practical fit as the weighted average of those ratings.
 - Leave practical factors marked **No preference** or weighted zero out of
-  the calculation. If no active factors remain, show **Not applicable**
-  and skip the practical fit minimum.
-- Include a benefit in practical fit scoring when the user has an active
-  preference about it.
+  the calculation. If no active core or benefits factors apply under the
+  selected mode, show **Not applicable** and skip the practical fit minimum.
+- Offer a **Benefits mode** toggle in **Matching settings**:
+  - **Capped bonus (`capped_bonus`, default):** Configurable
+    `benefits_max_bonus` (default `0.10`, range `0.0–0.5`);
+    `practical = min(1.0, core + benefits_score × benefits_max_bonus)`.
+    Unmentioned perks contribute `0` bonus (never **Unknown** /
+    **Needs review**). If `core_practical` is **Not applicable**,
+    **Practical fit** stays **Not applicable**.
+  - **Weighted (`weighted`):** Adjustable sub-dimension weights for
+    `core_practical` and `benefits`. Unmentioned benefits rate `0.0` unless the
+    posting explicitly hints at unstated perks (for example, *"comprehensive
+    benefits package"*), which marks unmentioned active benefits **Unknown**.
 - Let the user set both a preferred target and a zero-score point for the same
   numeric criterion. Give 1.0 at the preferred target or better and reduce
   the rating linearly to 0.0 at the zero-score point. Less favorable values
   also earn 0.0 for that criterion.
+- Score posted salary ranges `[low, high]` at both ends with the linear
+  target/zero-score formula to produce a `[minScore, maxScore]` practical-fit
+  score range; pass if both ends meet the practical-fit minimum, fail if both
+  fall below, and mark **Needs review** if they straddle it.
+- If the only practical preference is answered with **I'm not sure yet**,
+  treat practical fit as **Unknown** (`0.0–1.0` range) and mark **Needs review**
+  whenever other categories would otherwise qualify.
 - For categories such as work arrangement, use editable ratings suggested by
   the interview. For a user who prefers on-site work, a hybrid role with
   confirmed daily office access earns 1.0 for work arrangement.
@@ -186,12 +229,6 @@ Status: approved for writing on 18 November 2026.
   Both assessments show a skills score of 0.7.
 
 ## Qualification and review
-
-**Open before implementing scoring.** Decide how to score posted salary ranges,
-including a range whose low and high ends give scores on opposite sides of the
-practical-fit minimum. Decide how to qualify a posting when the only practical
-preference is answered with **I'm not sure yet**. Add an expected outcome for
-each case to the scoring tests.
 
 - Use AI to identify requirements and suggest individual ratings. Show the
   relevant evidence from the posting and the approved profile fact or

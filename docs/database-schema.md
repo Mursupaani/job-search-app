@@ -114,6 +114,20 @@ the full schema and API contract. `bash db/test-postgresql.sh` runs both
 [career_profile.sql](../db/tests/career_profile.sql) against the migrated
 database.
 
+## Matching settings and preferences migration
+
+The [sixth migration](../db/migrations/006_matching_settings_and_preferences.sql)
+creates `matching_settings`, `preferences`, and `matching_interview_drafts`.
+All `NUMERIC` columns enforce finite range bounds so PostgreSQL rejects `NaN`
+and `±Infinity`, `preferences` enforces per-account case-folded label
+uniqueness per scoring pool with `pg_unicode_fast`, and
+`matching_interview_drafts` stores at most one server-side draft per account
+without touching `matching_settings` until confirmation. See
+[ADR 0004](adr/0004-matching-settings-preferences-and-scoring.md) for the full
+schema, exact `BigInt` scoring rules, and `/api/matching*` API contract.
+`bash db/test-postgresql.sh` runs [matching.sql](../db/tests/matching.sql)
+alongside the earlier SQL suites.
+
 ## Ownership of linked records
 
 Relationships between account-owned records must stay within one account. For
@@ -146,8 +160,9 @@ Resetting a password revokes all sessions for that account.
 | `job_postings` | A posting saved by an account | Owner, original pasted text and optional link, company link if known, posting details, summary, benefits, and relevant dates. |
 | `posting_assessments` | A posting's current assessment | Posting, scores, outcome, review explanation, and time assessed. Allow one assessment row per posting. |
 | `assessment_criteria` | One criterion evaluated in an assessment | Assessment, requirement or preference, essential or bonus classification when applicable, match rating, supporting evidence, and any extracted numeric value and unit. |
-| `preferences` | One of the account's interests or practical preferences | Account, criterion, preference value, multiplier, and any applicable targets or cutoffs. |
-| `matching_settings` | An account's general scoring settings | One per account. Holds category minimums, skills weights and credit values, interest dimension weights, and other shared scoring settings. |
+| `preferences` | One of the account's interests or practical preferences | Account, fixed scoring pool (`day_to_day`, `role`, `company_and_team`, `industry`, `core_practical`, or `benefits`), criterion, preference value or `unsure` status, multiplier, and any applicable targets or categorical ratings. |
+| `matching_settings` | An account's general scoring settings | One per account. Holds category minimums, skills weights and credit values, four interest dimension weights and rating levels, Benefits mode and weights, hybrid office-access policy, and setup completion time. |
+| `matching_interview_drafts` | A saved in-progress setup interview draft | At most one per account. Holds the JSON draft saved via **Save & continue later** and is removed on **Confirm & save** or **Discard**. |
 
 A posting can exist while waiting for its first assessment. Re-scoring updates
 the current result and its criteria. Preserve the assessment and its evidence
