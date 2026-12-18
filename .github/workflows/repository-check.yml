@@ -32,7 +32,7 @@ jobs:
             --workdir /web \
             "$node_image" \
             npm audit --package-lock-only
-      - name: Test web posting helpers and API client
+      - name: Test web helpers and API clients
         run: |
           node_image=$(awk '/^FROM node:/ { print $2; exit }' server/Dockerfile)
           docker run --rm \

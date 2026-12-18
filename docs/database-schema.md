@@ -99,6 +99,21 @@ sign-in. Signing out sets the revocation timestamp so replaying the old cookie
 is rejected. The server checks the expiry and revocation timestamp each time the
 browser opens the protected page. See the [local exercise](local-https.md#try-a-regular-sign-in-session).
 
+## Career profile migration
+
+The [fifth migration](../db/migrations/005_career_profiles_and_indexes.sql)
+adds missing indexes on `job_postings (owner_id, created_at DESC, id DESC)` and
+`sessions (account_id)` and creates the five career-profile tables (`profiles`,
+`profile_links`, `skills`, `career_facts`, and `career_fact_skills`).
+`career_fact_skills` uses composite owner-scoped foreign keys so PostgreSQL
+rejects cross-account links, `skills` enforces per-account case-folded name
+uniqueness with `pg_unicode_fast`, and confirmation timestamps stay synchronized
+with `confirmed`. See [ADR 0003](adr/0003-career-profile-schema-and-api.md) for
+the full schema and API contract. `bash db/test-postgresql.sh` runs both
+[save_job_postings.sql](../db/tests/save_job_postings.sql) and
+[career_profile.sql](../db/tests/career_profile.sql) against the migrated
+database.
+
 ## Ownership of linked records
 
 Relationships between account-owned records must stay within one account. For
