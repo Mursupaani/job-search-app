@@ -732,27 +732,33 @@ The later [Google Drive backup and restore procedure](docs/deferred-integrations
 Keep application code in `src/`, automated tests and their fixtures in
 `tests/`, and package files and the Dockerfile at the service root. Follow
 the [rules for runtime images](AGENTS.md#keep-tests-and-local-exercises-out-of-runtime-images)
-when packaging tests or local exercises. The current server layout is:
+when packaging tests or local exercises. The current layout is:
 
 ```text
+compose.yaml
+db/
+├── apply-migrations.sh
+├── migrations/
+├── tests/
+├── test-compose.sh
+└── test-postgresql.sh
 server/
 ├── src/
-│   ├── http-server.ts
-│   ├── account-password.ts
-│   ├── auth-check.ts
-│   ├── local-session.ts
-│   ├── local-auth-server.ts
-│   ├── auth-check-form.html
-│   └── auth-check-form.js
 ├── tests/
-│   ├── account-password.test.ts
-│   ├── auth-check.test.ts
-│   └── fictional-account.ts
+├── Dockerfile
 ├── package.json
 ├── package-lock.json
-├── tsconfig.json
 ├── start-local-https.sh
-└── Dockerfile
+└── tsconfig.json
+web/
+├── src/
+├── tests/
+├── index.html
+├── package.json
+├── package-lock.json
+├── tsconfig.app.json
+├── tsconfig.json
+└── vite.config.ts
 ```
 
 Keep database migrations and database-level tests in `db/`, supporting
