@@ -3,6 +3,7 @@ import { handleProfileRequest } from "./career-profile.ts";
 import { closePool } from "./db.ts";
 import { handlePostingById, handlePostingsCollection } from "./job-postings.ts";
 import { getSessionStatus, signIn, signOut } from "./local-session.ts";
+import { handleMatchingRequest } from "./matching.ts";
 import { handleHealth, startHttpsServer } from "./http-server.ts";
 import { handleWebAppRequest } from "./web-assets.ts";
 
@@ -41,6 +42,11 @@ export function handleAppRequest(
 
   if (path === "/api/profile" || path.startsWith("/api/profile/")) {
     void handleProfileRequest(request, response, path);
+    return;
+  }
+
+  if (path === "/api/matching" || path.startsWith("/api/matching/")) {
+    void handleMatchingRequest(request, response, path);
     return;
   }
 

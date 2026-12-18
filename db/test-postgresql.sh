@@ -110,7 +110,7 @@ if [[ "$mode" == --browser-app || "$mode" == --app-check ]]; then
                     exit 1
                 fi
             done
-            for required_path in src/app-server.ts src/career-profile.ts src/db.ts src/http-request.ts web-dist/index.html; do
+            for required_path in src/app-server.ts src/career-profile.ts src/db.ts src/http-request.ts src/matching-scoring.ts src/matching.ts web-dist/index.html; do
                 if test ! -e "$required_path"; then
                     echo "Required product path missing from the app image: $required_path" >&2
                     exit 1
@@ -126,7 +126,7 @@ if [[ "$mode" == --browser-app || "$mode" == --app-check ]]; then
             --env PGHOST=127.0.0.1 --env PGUSER=postgres --env PGDATABASE=job_search_test \
             --env NODE_EXTRA_CA_CERTS=/tmp/app-cert.pem \
             "$test_image" \
-            node --test --test-concurrency=1 tests/app-server.test.ts tests/career-profile.test.ts tests/db.test.ts tests/http-response.test.ts tests/http-server.test.ts tests/job-postings.test.ts tests/web-app.test.ts
+            node --test --test-concurrency=1 tests/app-server.test.ts tests/career-profile.test.ts tests/db.test.ts tests/http-response.test.ts tests/http-server.test.ts tests/job-postings.test.ts tests/matching-scoring.test.ts tests/matching.test.ts tests/web-app.test.ts
         docker kill --signal=SIGTERM "$server_container" >/dev/null
         exit_code=$(docker wait "$server_container")
         docker rm "$server_container" >/dev/null
@@ -215,4 +215,5 @@ SQL
     '
     run_sql < "$repo_root/db/tests/save_job_postings.sql"
     run_sql < "$repo_root/db/tests/career_profile.sql"
+    run_sql < "$repo_root/db/tests/matching.sql"
 fi
