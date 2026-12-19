@@ -1,20 +1,16 @@
 # Job Search App — Development Harness
 
-Build this harness one section at a time. Discuss and refine each section with the
-user before writing it. Write or revise a section only when the user explicitly
-instructs you to do so. Unresolved decisions must remain explicit rather than
-being filled in as approved requirements.
+Treat this harness and its linked requirements as a flexible living guide
+rather than a strict interruption gate. Unresolved decisions stay explicit
+until settled. Pause for the user's explicit approval only when a change alters
+**meaningful product behavior** or **security, privacy, or data-handling
+rules**; explain the change, reason, and effect before implementing it. Handle
+routine implementation choices and minor spec or doc alignment updates quietly
+in the same feature PR.
 
-Apply these planning rules to this harness and its linked requirements.
-During development, if a proposed implementation would change an approved
-requirement, explain the change, the reason for it, and its effect. Obtain the
-user's explicit approval before implementing it. Update the file that owns the
-requirement in the same change as the implementation. Routine implementation
-choices that satisfy the requirement can proceed under the existing approval.
-
-If the app already diverges from an approved requirement, treat the difference
-as a bug and restore the documented behavior. To keep the different behavior,
-follow the same approval and documentation process.
+If the app diverges from a meaningful product or security requirement, treat it
+as a bug and restore the documented behavior—or get explicit approval before
+keeping the difference.
 
 The user's approval of project changes also authorizes routine Git operations
 needed to record and sync those changes, including staging, committing, and
@@ -722,10 +718,10 @@ The later [Google Drive backup and restore procedure](docs/deferred-integrations
 - Build the browser interface in React and TypeScript. Use a Node.js HTTP API
   written in TypeScript and PostgreSQL for persistence.
 - Before starting the first issue that needs a new framework, library, or tool,
-  compare the practical options together and agree on which to use.
-- Review the [database schema](docs/database-schema.md) together before writing
-  migrations. Use the job-posting workflow to trace the path from a browser
-  request through API validation and ownership checks to a database write.
+  briefly compare the practical options and agree on which to use.
+- Align on schema and API contracts through the interactive design interview and
+  1-page **Design Card** (visual Mermaid ER and API request-flow diagrams)
+  before writing code, rather than raw schema or doc walkthroughs.
 
 #### Repository layout
 
@@ -768,61 +764,61 @@ new service directories when their implementation is needed.
 
 ### GitHub issues, review, and delivery
 
-- **Design-first for new subsystems and contracts:** Before implementing an
-  issue that introduces a new subsystem, schema or API contract, or security
-  boundary, agree on a short **Design Note / ADR** covering the data model,
-  interface contract, security and failure modes, trade-offs, and acceptance
-  criteria. Record durable architectural decisions in `docs/adr/` (e.g.,
-  `docs/adr/NNNN-short-title.md`). Skip design notes for small routine tweaks.
-- **Cohesive slices, separate high-risk PRs:** Work on one active GitHub issue
-  at a time on a `dev/**` branch, and use the built-in GitHub Actions bot to
-  open pull requests so the user reviews with their existing account. Batch
-  familiar UI or wiring into cohesive vertical slices rather than micro-PRs,
-  but keep **Tier 1** security, schema, runtime-packaging, and workflow
-  changes in their own small PRs so high-risk diffs never hide inside large
-  feature changes. Each issue describes the expected behavior, how to verify
-  it, and any architectural concepts involved.
-- Follow the [standards and best-practices check](AGENTS.md#before-starting-work-or-making-recommendations)
-  before starting work on any issue or recommending a workflow or dependency.
-- Link every PR to the GitHub issue it addresses in the PR description.
-- **Risk-tiered PR review (NIST SP 800-218 SSDF PW.7):** Require passing CI, an
-  independent fresh-context `pr-review` subagent pass on the latest commit,
-  and a formal human **Approve** review on GitHub before merging, with human
-  inspection depth matched to risk:
-  - **Tier 1 (High-risk — human code review required):** authentication and
-    sessions, database migrations and account isolation, AI data redaction,
-    spending caps, and provider calls, upload/preview sandboxing,
-    Docker/runtime packaging, and edits to `AGENTS.md`, `.agents/skills/`, or
-    `.github/workflows/`.
-  - **Tier 2 (Standard — behavior and design-fit sign-off only):** routine UI
-    views, non-security plumbing, refactors, test additions, and supporting
-    documentation. Verified via green CI, automated security and secret checks,
-    fresh-context `pr-review`, and observable behavior proof (test output,
-    screenshot, or a quick local check); the user approves on GitHub without
-    line-by-line diff reading.
+- **Interactive design interview & 1-page Design Card:** Before implementing a
+  new subsystem, schema or API contract, or security boundary, run an
+  interactive design interview with short, sharp trade-off questions focused on
+  high-level systems architecture, API contracts, and database design (no walls
+  of text). Record agreed decisions in a concise 1-page **Design Card**
+  (~30–60 lines in `docs/adr/NNNN-short-title.md`) with visual Mermaid ER and
+  API request-flow diagrams plus key decisions. Skip design cards for small
+  routine tweaks.
+- **Silent standards check:** Check applicable industry standards and primary
+  sources silently per
+  [AGENTS.md](AGENTS.md#before-starting-work-or-making-recommendations); surface
+  a standard only when it directly drives a trade-off the user is choosing (or
+  on a Tier 1 gate).
+- **1 short issue + 1 vertical-slice PR per feature:** Work on one active
+  feature at a time on a `dev/**` branch. Silently create and link one short
+  GitHub issue (~5 lines) without asking the user to read or review it. Ship
+  one combined vertical-slice PR per feature (DB + API + UI wired end-to-end)
+  through the GitHub Actions bot workflow, keeping manual GitHub **Approve** on
+  `main` and ~5–8 line PR bodies and chat handoffs. Keep **Tier 1** gates in
+  their own separate small PRs.
+- **Narrowed risk-tiered PR review:** Require passing CI, an independent
+  fresh-context `pr-review` subagent pass on the latest commit (iterating
+  silently until clean), and a formal human **Approve** review on GitHub
+  before merging:
+  - **Tier 1 (High-stakes security & process gates — separate PR + human deep
+    review):** authentication and sessions; live paid Gemini API dispatch and
+    PII redaction; encryption and secrets; Docker and runtime-image isolation;
+    edits to `AGENTS.md`, `.agents/skills/`, or `.github/workflows/`; and
+    pre-real-data / deployment checkpoints.
+  - **Tier 2 (Standard vertical-slice features — live sign-off, no routine
+    human diff reading):** routine feature DB migrations, authenticated API
+    routes, domain/scoring logic, UI views, refactors, tests, and supporting
+    docs. Verified via automated SQL constraint, ownership, and HTTPS
+    integration tests, CI, secret/PII checks, and fresh-context `pr-review`;
+    the user tests live in the browser and clicks **Approve** on GitHub.
   - After CI passes on the commit being presented, the coding agent runs a
-    fresh-context, read-only review subagent using the `pr-review` skill and
-    posts its concise review summary (including the reviewed commit SHA,
-    verified tier, and verdict) on the PR before asking for human approval. Each
-    new commit requires passing CI, a fresh review on that commit, and a fresh
-    user approval before merge.
+    fresh-context, read-only `pr-review` subagent, fixes in-scope findings
+    silently (re-running CI and a fresh review on each new commit), and posts a
+    concise review summary (reviewed commit SHA, verified tier, and verdict) on
+    the PR before asking for human approval. Each new commit requires passing
+    CI, a fresh review on that commit, and a fresh user approval before merge.
 - During CI setup, use a small PR to verify that the bot can open a PR, the user
   can approve it, and GitHub enforces the required CI checks and human approval
   in the public repository. If GitHub asks the user to select **Approve
   workflows to run**, that starts the checks. The user submits their code
   review separately.
 - Use fictional data in public issues, pull requests, screenshots, and CI
-  output. During the human review, examine changes to `AGENTS.md`,
+  output. During human review, examine changes to `AGENTS.md`,
   `.agents/skills/`, and `.github/workflows/` for effects on what gets reviewed
   and what must pass before merging.
 - Set up CI/CD. Run tests and build checks on PR revisions. Prepare a verified
   build for deployment and connect deployment when the hosting target is ready.
-  Explain CI and CD during implementation by walking through the first pipeline
-  run and how to verify the deployed version.
-- **Architecture-first learning:** Focus full-stack learning upfront during
-  design/ADR discussions and when introducing a new stack layer. Keep deep
-  line-by-line code walkthroughs **opt-in** when the user asks, rather than
-  required on every PR.
+- **Architecture-first learning:** Focus learning on high-level systems
+  architecture, APIs, and databases during design interviews and Design Cards.
+  Keep code walkthroughs strictly **opt-in** when the user asks.
 
 ### First build milestone
 
