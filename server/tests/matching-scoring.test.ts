@@ -718,4 +718,15 @@ test("evaluatePostingMatch handles fail + uncertain combinations monotonically",
   assert.equal(s5.interests.status, "fail");
   assert.equal(s5.practicalFit.status, "fail");
   assert.equal(s5.outcome, "below_minimums");
+
+  // 6. failCount=1, passCount=0, uncertainCount=1 (skills=fail, interests=not_applicable, practical=uncertain) => needs_review
+  const s6 = evaluatePostingMatch(settings, [practicalPref], {
+    skills: [{ name: "TS", importance: "essential", match: "gap" }],
+    preferenceRatings: [{ criterionKey: "salary", numericRange: { low: 3500, high: 4800 } }],
+  });
+  assert.equal(s6.skills.status, "fail");
+  assert.equal(s6.interests.status, "not_applicable");
+  assert.equal(s6.practicalFit.status, "uncertain");
+  assert.equal(s6.outcome, "needs_review");
+  assert.ok(s6.reviewReasons.includes("uncertainty_could_change_qualification"));
 });

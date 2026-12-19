@@ -11,6 +11,7 @@ import {
   buildInterviewSuggestions,
   buildPreferenceDiffRows,
   buildSettingsDiffRows,
+  findConflictingSuggestedPreference,
   formatDecimalValue,
   formatWeightConflictMessage,
   getStepsForScope,
@@ -474,13 +475,7 @@ export function MatchingInterviewSection({
   }
 
   function applyMaxAllowedMultiplier(conflict: WeightConflict) {
-    const match = editedPreferences.find((p) =>
-      conflict.mildPreference.id !== null
-        ? p.existingId === conflict.mildPreference.id
-        : p.input.pool === conflict.pool &&
-          p.input.label.trim().toLowerCase() ===
-            conflict.mildPreference.label.trim().toLowerCase(),
-    );
+    const match = findConflictingSuggestedPreference(editedPreferences, conflict);
     if (!match) return;
     const formatted = formatDecimalValue(conflict.maxAllowedMultiplier);
     setPrefMultiplierInputs((current) => ({ ...current, [match.key]: formatted }));
@@ -491,7 +486,13 @@ export function MatchingInterviewSection({
           : item,
       ),
     );
-    setWeightConflicts([]);
+    setSelectedPreferenceKeys((current) => {
+      if (current.has(match.key)) return current;
+      const next = new Set(current);
+      next.add(match.key);
+      return next;
+    });
+    setWeightConflicts((current) => current.filter((item) => item !== conflict));
   }
 
   async function handleConfirmAndSave() {
@@ -1363,13 +1364,8 @@ export function MatchingInterviewSection({
               <h5>Pool weight rule conflict (409)</h5>
               <ul className="conflict-list">
                 {weightConflicts.map((c, idx) => {
-                  const hasEditableMatch = editedPreferences.some((p) =>
-                    c.mildPreference.id !== null
-                      ? p.existingId === c.mildPreference.id
-                      : p.input.pool === c.pool &&
-                        p.input.label.trim().toLowerCase() ===
-                          c.mildPreference.label.trim().toLowerCase(),
-                  );
+                  const hasEditableMatch =
+                    findConflictingSuggestedPreference(editedPreferences, c) !== undefined;
                   return (
                     <li key={`${c.pool}-${c.direction}-${idx}`}>
                       <p>{formatWeightConflictMessage(c)}</p>
