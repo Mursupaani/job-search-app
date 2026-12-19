@@ -417,6 +417,40 @@ test("interview draft save/discard/confirm lifecycle is atomic and leaves matchi
   });
   assert.equal(badDraft.status, 400);
 
+  // Accept dedicated "weights" scope for independent Weights & thresholds draft saves, reject unknown scopes
+  const weightsDraftRes = await apiRequest("/api/matching/interview-draft", {
+    method: "PUT",
+    cookie,
+    body: JSON.stringify({
+      version: 1,
+      scope: "weights",
+      currentStep: "weights",
+      answers: {
+        currentQuestionId: "skills_tuning",
+        skillsPreset: "close",
+        skillsRatio: 2.5,
+      },
+    }),
+  });
+  assert.equal(weightsDraftRes.status, 200);
+  const weightsDraftPayload = await weightsDraftRes.json() as {
+    interviewDraft: { draft: { scope: string; currentStep: string } };
+  };
+  assert.equal(weightsDraftPayload.interviewDraft.draft.scope, "weights");
+  assert.equal(weightsDraftPayload.interviewDraft.draft.currentStep, "weights");
+
+  const badScopeDraft = await apiRequest("/api/matching/interview-draft", {
+    method: "PUT",
+    cookie,
+    body: JSON.stringify({
+      version: 1,
+      scope: "unknown_scope",
+      currentStep: "weights",
+      answers: {},
+    }),
+  });
+  assert.equal(badScopeDraft.status, 400);
+
   // Compact ~50 KiB JSON array expands past 65,536 bytes as PostgreSQL jsonb::text -> 400 (not 500)
   const denseExpandedDraft = await apiRequest("/api/matching/interview-draft", {
     method: "PUT",

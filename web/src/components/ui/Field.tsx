@@ -17,6 +17,7 @@ export function inputClassName(hasError = false, extra = ""): string {
 export interface FieldProps {
   htmlFor?: string;
   label: string;
+  labelAction?: ReactNode;
   hint?: string;
   hintId?: string;
   error?: string;
@@ -29,6 +30,7 @@ export interface FieldProps {
 export function Field({
   htmlFor,
   label,
+  labelAction,
   hint,
   hintId,
   error,
@@ -40,9 +42,12 @@ export function Field({
   return (
     <div className={["space-y-1.5", className].filter(Boolean).join(" ")}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <label htmlFor={htmlFor} className="text-sm font-medium text-ink-primary">
-          {label}
-        </label>
+        <div className="inline-flex items-center gap-1.5">
+          <label htmlFor={htmlFor} className="text-sm font-medium text-ink-primary">
+            {label}
+          </label>
+          {labelAction}
+        </div>
         {headerRight}
       </div>
       {children}

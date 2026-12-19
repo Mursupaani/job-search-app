@@ -13,6 +13,7 @@ import {
 import { AlertBanner } from "./components/ui/AlertBanner.tsx";
 import { Badge, type BadgeVariant } from "./components/ui/Badge.tsx";
 import { Button } from "./components/ui/Button.tsx";
+import { CollapsibleGroup } from "./components/ui/CollapsibleGroup.tsx";
 import { Drawer } from "./components/ui/Drawer.tsx";
 import { EmptyState } from "./components/ui/EmptyState.tsx";
 import { Field, inputClassName } from "./components/ui/Field.tsx";
@@ -133,6 +134,20 @@ export function MatchingPreferencesSection({
       return true;
     });
   }, [poolFilter, preferences, searchQuery]);
+
+  const groupedPreferences = useMemo(() => {
+    const byPool = new Map<ScoringPool, PreferenceRecord[]>();
+    for (const pref of visiblePreferences) {
+      const list = byPool.get(pref.pool);
+      if (list) list.push(pref);
+      else byPool.set(pref.pool, [pref]);
+    }
+    return SCORING_POOLS.map((pool) => ({
+      pool,
+      meta: POOL_META[pool],
+      items: byPool.get(pool) ?? [],
+    })).filter((group) => group.items.length > 0);
+  }, [visiblePreferences]);
 
   const isPracticalPool = draft.pool === "core_practical" || draft.pool === "benefits";
   const disabled = busy || saving || deletingId !== null;
@@ -381,7 +396,7 @@ export function MatchingPreferencesSection({
         </p>
       )}
 
-      {/* List */}
+      {/* Preferences grouped by scoring pool */}
       {visiblePreferences.length === 0 ? (
         <EmptyState
           icon={<SlidersHorizontal className="h-5 w-5" aria-hidden="true" />}
@@ -405,65 +420,82 @@ export function MatchingPreferencesSection({
           }
         />
       ) : (
-        <ul className="space-y-2.5">
-          {visiblePreferences.map((pref) => {
-            const dir = getDirectionBadge(pref);
-            return (
-              <li
-                key={pref.id}
-                className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border-subtle bg-surface-card p-4 shadow-xs"
-              >
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <strong className="text-sm font-semibold text-ink-primary">
-                      {pref.label}
-                    </strong>
-                    <Badge variant={dir.variant}>
-                      {dir.icon === "plus" && <Plus className="h-3 w-3" aria-hidden="true" />}
-                      {dir.icon === "minus" && <Minus className="h-3 w-3" aria-hidden="true" />}
-                      {dir.icon === "unsure" && (
-                        <HelpCircle className="h-3 w-3" aria-hidden="true" />
-                      )}
-                      {dir.label}
-                    </Badge>
-                    <Badge variant="neutral">{POOL_META[pref.pool].label}</Badge>
-                    <Badge variant="neutral">{sourceLabels[pref.source]}</Badge>
-                  </div>
-                  <p className="tabular-nums text-xs text-ink-secondary">
-                    {summarizePreferenceInput(pref)}
-                  </p>
-                  {pref.notes && (
-                    <p className="text-xs leading-relaxed text-ink-muted">{pref.notes}</p>
-                  )}
-                </div>
+        <div className="space-y-4">
+          {groupedPreferences.map((group) => (
+            <CollapsibleGroup
+              key={group.pool}
+              title={group.meta.label}
+              subtitle={group.meta.description}
+              count={group.items.length}
+              categoryBadge={{
+                label: group.meta.category === "interests" ? "Interests" : "Practical fit",
+                variant: group.meta.category === "interests" ? "accent" : "neutral",
+              }}
+              defaultExpanded
+            >
+              <ul className="space-y-2.5">
+                {group.items.map((pref) => {
+                  const dir = getDirectionBadge(pref);
+                  return (
+                    <li
+                      key={pref.id}
+                      className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border-subtle bg-surface-card p-4 shadow-xs"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <strong className="text-sm font-semibold text-ink-primary">
+                            {pref.label}
+                          </strong>
+                          <Badge variant={dir.variant}>
+                            {dir.icon === "plus" && <Plus className="h-3 w-3" aria-hidden="true" />}
+                            {dir.icon === "minus" && (
+                              <Minus className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            {dir.icon === "unsure" && (
+                              <HelpCircle className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            {dir.label}
+                          </Badge>
+                          <Badge variant="neutral">{sourceLabels[pref.source]}</Badge>
+                        </div>
+                        <p className="tabular-nums text-xs text-ink-secondary">
+                          {summarizePreferenceInput(pref)}
+                        </p>
+                        {pref.notes && (
+                          <p className="text-xs leading-relaxed text-ink-muted">{pref.notes}</p>
+                        )}
+                      </div>
 
-                <div className="flex shrink-0 items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Edit ${pref.label}`}
-                    title="Edit"
-                    disabled={disabled}
-                    onClick={() => openEditDrawer(pref)}
-                  >
-                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Delete ${pref.label}`}
-                    title="Delete"
-                    disabled={disabled}
-                    onClick={() => void handleDelete(pref)}
-                    className="text-danger-ink hover:bg-danger-soft"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Edit ${pref.label}`}
+                          title="Edit"
+                          disabled={disabled}
+                          onClick={() => openEditDrawer(pref)}
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Delete ${pref.label}`}
+                          title="Delete"
+                          disabled={disabled}
+                          onClick={() => void handleDelete(pref)}
+                          className="text-danger-ink hover:bg-danger-soft"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </Button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </CollapsibleGroup>
+          ))}
+        </div>
       )}
 
       {/* Add / Edit Preference Drawer */}

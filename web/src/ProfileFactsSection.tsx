@@ -14,6 +14,7 @@ import {
 import { AlertBanner } from "./components/ui/AlertBanner.tsx";
 import { Badge } from "./components/ui/Badge.tsx";
 import { Button } from "./components/ui/Button.tsx";
+import { CollapsibleGroup } from "./components/ui/CollapsibleGroup.tsx";
 import { Drawer } from "./components/ui/Drawer.tsx";
 import { EmptyState } from "./components/ui/EmptyState.tsx";
 import { Field, inputClassName } from "./components/ui/Field.tsx";
@@ -51,6 +52,17 @@ interface ProfileFactsSectionProps {
 
 type ConfirmFilter = "all" | "confirmed" | "unconfirmed";
 type CategoryFilter = "all" | FactCategory;
+
+const factCategoryGroupLabels: Record<FactCategory, string> = {
+  experience: "Work experience",
+  education: "Education",
+  language: "Languages",
+  project: "Projects",
+  certification: "Certifications",
+  volunteering: "Volunteering",
+  hobby: "Hobbies",
+  other: "Other",
+};
 
 function emptyFactDraft(): CareerFactDraft {
   return {
@@ -192,6 +204,22 @@ export function ProfileFactsSection({
       return true;
     });
   }, [facts, confirmFilter, categoryFilter, searchQuery]);
+
+  const groupedFacts = useMemo(() => {
+    const byCategory = new Map<FactCategory, CareerFact[]>();
+    for (const fact of visibleFacts) {
+      const list = byCategory.get(fact.category);
+      if (list) list.push(fact);
+      else byCategory.set(fact.category, [fact]);
+    }
+    return factCategories
+      .map((category) => ({
+        category,
+        label: factCategoryGroupLabels[category],
+        items: byCategory.get(category) ?? [],
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [visibleFacts]);
 
   function openAddDrawer() {
     setEditingId(null);
@@ -486,7 +514,7 @@ export function ProfileFactsSection({
         </Button>
       </div>
 
-      {/* Facts list */}
+      {/* Facts grouped by category */}
       {visibleFacts.length === 0 ? (
         <EmptyState
           icon={<Sparkles className="h-5 w-5" aria-hidden="true" />}
@@ -506,138 +534,157 @@ export function ProfileFactsSection({
           }
         />
       ) : (
-        <ul className="space-y-3">
-          {visibleFacts.map((fact) => {
-            const isBusy = busy || busyFactId === fact.id;
-            const timing = formatFactTiming(fact);
-            const linkedSkills = fact.skillIds
-              .map((skillId) => skillById.get(skillId))
-              .filter((skill): skill is ProfileSkill => skill !== undefined);
+        <div className="space-y-4">
+          {groupedFacts.map((group) => (
+            <CollapsibleGroup
+              key={group.category}
+              title={group.label}
+              count={group.items.length}
+              defaultExpanded
+            >
+              <ul className="space-y-3">
+                {group.items.map((fact) => {
+                  const isBusy = busy || busyFactId === fact.id;
+                  const timing = formatFactTiming(fact);
+                  const linkedSkills = fact.skillIds
+                    .map((skillId) => skillById.get(skillId))
+                    .filter((skill): skill is ProfileSkill => skill !== undefined);
 
-            return (
-              <li
-                key={fact.id}
-                className={[
-                  "rounded-xl border bg-surface-card p-4 shadow-xs transition-colors",
-                  fact.confirmed ? "border-border-subtle" : "border-warning-border",
-                ].join(" ")}
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="text-sm font-semibold text-ink-primary">{fact.title}</h4>
-                      <Badge variant={fact.confirmed ? "positive" : "warning"}>
-                        {fact.confirmed ? "Confirmed" : "Unconfirmed"}
-                      </Badge>
-                      <Badge variant="neutral">{factCategoryLabels[fact.category]}</Badge>
-                      <Badge variant="neutral">{profileSourceLabels[fact.source]}</Badge>
-                    </div>
-
-                    {(fact.organization || timing || (fact.category === "language" && (fact.proficiency || fact.proficiencyLevel))) && (
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-secondary">
-                        {fact.category === "language" && (fact.proficiency || fact.proficiencyLevel) && (
-                          <span>
-                            {[
-                              fact.proficiency ? factProficiencyLabels[fact.proficiency] : null,
-                              fact.proficiencyLevel,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </span>
-                        )}
-                        {fact.organization && (
-                          <span title="Kept on the server during AI job scoring; used locally for CVs and cover letters.">
-                            {fact.organization}
-                          </span>
-                        )}
-                        {timing && <span className="tabular-nums text-ink-muted">{timing}</span>}
-                      </div>
-                    )}
-
-                    <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-primary">
-                      {fact.summary}
-                    </p>
-
-                    {fact.organizationDescription && (
-                      <p className="text-xs text-ink-secondary">
-                        <span className="font-medium text-ink-primary">AI-safe context:</span>{" "}
-                        {fact.organizationDescription}
-                      </p>
-                    )}
-
-                    {fact.outcomes && (
-                      <p className="text-xs text-ink-secondary">
-                        <span className="font-medium text-ink-primary">Outcomes:</span>{" "}
-                        {fact.outcomes}
-                      </p>
-                    )}
-
-                    {fact.context && (
-                      <p className="text-xs text-ink-secondary">
-                        <span className="font-medium text-ink-primary">Context:</span>{" "}
-                        {fact.context}
-                      </p>
-                    )}
-
-                    {linkedSkills.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                        {linkedSkills.map((skill) => (
-                          <Badge key={skill.id} variant="accent">
-                            {skill.name}
-                          </Badge>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {fact.confirmed ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={isBusy}
-                        onClick={() => void handleToggleConfirm(fact)}
-                      >
-                        Unconfirm
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={isBusy}
-                        onClick={() => void handleToggleConfirm(fact)}
-                      >
-                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                        Confirm
-                      </Button>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Edit ${fact.title}`}
-                      title="Edit"
-                      disabled={isBusy}
-                      onClick={() => openEditDrawer(fact)}
+                  return (
+                    <li
+                      key={fact.id}
+                      className={[
+                        "rounded-xl border bg-surface-card p-4 shadow-xs transition-colors",
+                        fact.confirmed ? "border-border-subtle" : "border-warning-border",
+                      ].join(" ")}
                     >
-                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Remove ${fact.title}`}
-                      title="Remove"
-                      disabled={isBusy}
-                      onClick={() => void handleDelete(fact)}
-                      className="text-danger-ink hover:bg-danger-soft"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    </Button>
-                  </div>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="text-sm font-semibold text-ink-primary">{fact.title}</h4>
+                            <Badge variant={fact.confirmed ? "positive" : "warning"}>
+                              {fact.confirmed ? "Confirmed" : "Unconfirmed"}
+                            </Badge>
+                            <Badge variant="neutral">{factCategoryLabels[fact.category]}</Badge>
+                            <Badge variant="neutral">{profileSourceLabels[fact.source]}</Badge>
+                          </div>
+
+                          {(fact.organization ||
+                            timing ||
+                            (fact.category === "language" &&
+                              (fact.proficiency || fact.proficiencyLevel))) && (
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-secondary">
+                              {fact.category === "language" &&
+                                (fact.proficiency || fact.proficiencyLevel) && (
+                                  <span>
+                                    {[
+                                      fact.proficiency
+                                        ? factProficiencyLabels[fact.proficiency]
+                                        : null,
+                                      fact.proficiencyLevel,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ")}
+                                  </span>
+                                )}
+                              {fact.organization && (
+                                <span title="Kept on the server during AI job scoring; used locally for CVs and cover letters.">
+                                  {fact.organization}
+                                </span>
+                              )}
+                              {timing && (
+                                <span className="tabular-nums text-ink-muted">{timing}</span>
+                              )}
+                            </div>
+                          )}
+
+                          <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-primary">
+                            {fact.summary}
+                          </p>
+
+                          {fact.organizationDescription && (
+                            <p className="text-xs text-ink-secondary">
+                              <span className="font-medium text-ink-primary">AI-safe context:</span>{" "}
+                              {fact.organizationDescription}
+                            </p>
+                          )}
+
+                          {fact.outcomes && (
+                            <p className="text-xs text-ink-secondary">
+                              <span className="font-medium text-ink-primary">Outcomes:</span>{" "}
+                              {fact.outcomes}
+                            </p>
+                          )}
+
+                          {fact.context && (
+                            <p className="text-xs text-ink-secondary">
+                              <span className="font-medium text-ink-primary">Context:</span>{" "}
+                              {fact.context}
+                            </p>
+                          )}
+
+                          {linkedSkills.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                              {linkedSkills.map((skill) => (
+                                <Badge key={skill.id} variant="accent">
+                                  {skill.name}
+                                </Badge>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {fact.confirmed ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={isBusy}
+                              onClick={() => void handleToggleConfirm(fact)}
+                            >
+                              Unconfirm
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              disabled={isBusy}
+                              onClick={() => void handleToggleConfirm(fact)}
+                            >
+                              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                              Confirm
+                            </Button>
+                          )}
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Edit ${fact.title}`}
+                            title="Edit"
+                            disabled={isBusy}
+                            onClick={() => openEditDrawer(fact)}
+                          >
+                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Remove ${fact.title}`}
+                            title="Remove"
+                            disabled={isBusy}
+                            onClick={() => void handleDelete(fact)}
+                            className="text-danger-ink hover:bg-danger-soft"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </Button>
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </CollapsibleGroup>
+          ))}
+        </div>
       )}
 
       {/* Add / Edit Fact Drawer */}

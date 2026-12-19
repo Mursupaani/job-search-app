@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  INTERVIEW_SECTION_INTROS,
+  WEIGHT_HELP,
   applyEssentialBonusRatio,
   buildConfirmPayload,
   buildInterviewSuggestions,
@@ -26,9 +28,11 @@ import {
   isWeightConflict,
   minimumToFitPreset,
   settingsToDraft,
+  shouldAdvanceInterviewOnEnter,
   toInterviewDraftBody,
   validatePreferenceDraft,
   validateSettingsDraft,
+  type EnterKeyAdvanceCheck,
   type MatchingSettings,
   type PreferenceRecord,
   type WeightConflict,
@@ -179,6 +183,13 @@ test("runtime payload guards accept valid matching payloads and reject malformed
   assert.equal(isPreferenceRecord(preference), true);
   assert.equal(isWeightConflict(conflict), true);
   assert.equal(isInterviewDraftPayload(draftPayload), true);
+  assert.equal(
+    isInterviewDraftPayload({
+      draft: { version: 1, scope: "weights", currentStep: "weights", answers: {} },
+      updatedAt: "2026-12-18T10:05:00.000Z",
+    }),
+    true,
+  );
   assert.equal(
     isMatchingBundle({ settings, preferences: [preference], interviewDraft: draftPayload }),
     true,
@@ -356,11 +367,12 @@ test("formatWeightConflictMessage and formatWeightConflictsSummary highlight ite
   assert.match(summary, /Max allowed multiplier: 2/);
 });
 
-test("getStepsForScope returns full and category-scoped interview steps", () => {
-  assert.deepEqual(getStepsForScope("full"), ["skills", "interests", "practical_fit", "review"]);
-  assert.deepEqual(getStepsForScope("skills"), ["skills", "review"]);
+test("getStepsForScope returns full and standalone category/weights interview steps", () => {
+  assert.deepEqual(getStepsForScope("full"), ["interests", "practical_fit", "weights", "review"]);
   assert.deepEqual(getStepsForScope("interests"), ["interests", "review"]);
   assert.deepEqual(getStepsForScope("practical_fit"), ["practical_fit", "review"]);
+  assert.deepEqual(getStepsForScope("weights"), ["weights", "review"]);
+  assert.deepEqual(getStepsForScope("skills"), ["skills", "review"]);
 });
 
 test("buildInterviewSuggestions maps presets, deeper unsure follow-ups, dimension weights, and existing preference IDs", () => {
@@ -411,6 +423,8 @@ test("buildInterviewSuggestions maps presets, deeper unsure follow-ups, dimensio
   answers.unclearHybridOfficePolicy = "needs_review";
   answers.benefitsMode = "weighted";
   answers.benefitsMaxBonus = "0.15";
+  answers.practicalCoreWeight = "1.2";
+  answers.practicalBenefitsWeight = "0.4";
   answers.scaleResponses.benefit_learning = "0.5";
 
   const result = buildInterviewSuggestions(answers, "full", currentSettings, [existingSalary]);
@@ -423,6 +437,8 @@ test("buildInterviewSuggestions maps presets, deeper unsure follow-ups, dimensio
   assert.equal(result.suggestedSettings.interestIndustryWeight, 0.5);
   assert.equal(result.suggestedSettings.practicalFitMinimum, 0.5);
   assert.equal(result.suggestedSettings.benefitsMode, "weighted");
+  assert.equal(result.suggestedSettings.practicalCoreWeight, 1.2);
+  assert.equal(result.suggestedSettings.practicalBenefitsWeight, 0.4);
   assert.equal(result.suggestedSettings.unclearHybridOfficePolicy, "needs_review");
 
   assert.ok(result.explanations.skillsMinimum);
@@ -447,8 +463,33 @@ test("buildInterviewSuggestions maps presets, deeper unsure follow-ups, dimensio
   assert.equal(workArrPref.input.valueType, "categorical");
   assert.equal(workArrPref.input.categoryRatings?.on_site, 1);
 
-  // Scoped re-interview only includes settings & preferences for that category.
+  // Scoped "weights" re-interview includes all thresholds/weights and zero preferences.
+  const weightsOnly = buildInterviewSuggestions(answers, "weights", currentSettings, [existingSalary]);
+  assert.equal(weightsOnly.suggestedSettings.skillsMinimum, 0.55);
+  assert.equal(weightsOnly.suggestedSettings.interestsMinimum, 0.85);
+  assert.equal(weightsOnly.suggestedSettings.practicalFitMinimum, 0.5);
+  assert.equal(weightsOnly.suggestedSettings.interestDayToDayWeight, 1.5);
+  assert.equal(weightsOnly.suggestedSettings.benefitsMode, "weighted");
+  assert.equal(weightsOnly.suggestedSettings.practicalCoreWeight, 1.2);
+  assert.equal(weightsOnly.suggestedSettings.practicalBenefitsWeight, 0.4);
+  assert.equal(weightsOnly.suggestedPreferences.length, 0);
+
+  // Scoped "interests" re-interview only includes interest preferences (no threshold/weight settings).
+  const interestsOnly = buildInterviewSuggestions(answers, "interests", currentSettings, [existingSalary]);
+  assert.deepEqual(interestsOnly.suggestedSettings, {});
+  assert.equal(interestsOnly.suggestedPreferences.every((p) => p.input.pool !== "core_practical" && p.input.pool !== "benefits"), true);
+  assert.equal(interestsOnly.suggestedPreferences.length, 4);
+
+  // Scoped "practical_fit" re-interview excludes thresholds and benefitsMode settings.
+  const practicalOnly = buildInterviewSuggestions(answers, "practical_fit", currentSettings, [existingSalary]);
+  assert.equal(practicalOnly.suggestedSettings.practicalFitMinimum, undefined);
+  assert.equal(practicalOnly.suggestedSettings.benefitsMode, undefined);
+  assert.equal(practicalOnly.suggestedSettings.unclearHybridOfficePolicy, "needs_review");
+  assert.ok(practicalOnly.suggestedPreferences.some((p) => p.key === "salary"));
+
+  // Legacy "skills" scope still suggests only skills settings.
   const skillsOnly = buildInterviewSuggestions(answers, "skills", currentSettings, [existingSalary]);
+  assert.equal(skillsOnly.suggestedSettings.skillsMinimum, 0.55);
   assert.equal(skillsOnly.suggestedSettings.interestsMinimum, undefined);
   assert.equal(skillsOnly.suggestedSettings.practicalFitMinimum, undefined);
   assert.equal(skillsOnly.suggestedPreferences.length, 0);
@@ -456,13 +497,13 @@ test("buildInterviewSuggestions maps presets, deeper unsure follow-ups, dimensio
 
 test("side-by-side diff helpers, confirm payload builder, and draft serialization preserve only selected items and depth <= 6", () => {
   const currentSettings = createDefaultMatchingSettings();
-  const answers = createInitialInterviewAnswers("interests");
+  const answers = createInitialInterviewAnswers("full");
   answers.interestsPreset = "close";
   answers.dimensionDayToDay = "high";
   answers.scaleResponses.ui_pages = "1";
   answers.scaleResponses.mentorship = "0.5";
 
-  const suggestions = buildInterviewSuggestions(answers, "interests", currentSettings, []);
+  const suggestions = buildInterviewSuggestions(answers, "full", currentSettings, []);
   const settingRows = buildSettingsDiffRows(
     currentSettings,
     suggestions.suggestedSettings,
@@ -488,17 +529,18 @@ test("side-by-side diff helpers, confirm payload builder, and draft serializatio
   assert.equal(confirmBody.preferences?.upsert.length, 1);
   assert.equal(confirmBody.preferences?.upsert[0].pool, "day_to_day");
 
-  const draftBody = toInterviewDraftBody("interests", "interests", answers);
+  const draftBody = toInterviewDraftBody("weights", "weights", answers, "interests_dimensions");
   assert.equal(draftBody.version, 1);
-  assert.equal(draftBody.scope, "interests");
-  assert.equal(draftBody.currentStep, "interests");
+  assert.equal(draftBody.scope, "weights");
+  assert.equal(draftBody.currentStep, "weights");
 
   const restored = fromInterviewDraftPayload({
     draft: draftBody,
     updatedAt: "2026-12-18T11:00:00.000Z",
   });
-  assert.equal(restored.scope, "interests");
-  assert.equal(restored.currentStep, "interests");
+  assert.equal(restored.scope, "weights");
+  assert.equal(restored.currentStep, "weights");
+  assert.equal(restored.currentQuestionId, "interests_dimensions");
   assert.equal(restored.answers.interestsPreset, "close");
   assert.equal(restored.answers.scaleResponses.ui_pages, "1");
 });
@@ -645,25 +687,59 @@ test("findConflictingSuggestedPreference matches existing IDs and rolled-back ne
   assert.equal(findConflictingSuggestedPreference(suggestions, unmatchedConflict), undefined);
 });
 
-test("getInterviewQuestions builds dynamic single-question sequence and persists exact question in draft", () => {
-  const skillsAnswers = createInitialInterviewAnswers("skills");
-  const skillsQuestions = getInterviewQuestions("skills", skillsAnswers);
+test("getInterviewQuestions includes section intros, separates Weights & thresholds, and persists exact question in draft", () => {
+  const weightsAnswers = createInitialInterviewAnswers("weights");
+  const weightsQuestions = getInterviewQuestions("weights", weightsAnswers);
   assert.deepEqual(
-    skillsQuestions.map((q) => q.id),
-    ["skills_preset", "skills_tuning", "review"],
+    weightsQuestions.map((q) => q.id),
+    [
+      "intro:weights",
+      "skills_preset",
+      "skills_tuning",
+      "interests_preset",
+      "interests_dimensions",
+      "practical_preset",
+      "practical_benefits_mode",
+      "review",
+    ],
+  );
+  assert.equal(weightsQuestions[0].kind, "intro");
+  assert.equal(weightsQuestions[weightsQuestions.length - 1].kind, "review");
+
+  // Conditional unsure follow-ups appear inside weights section only when preset === "unsure".
+  weightsAnswers.interestsPreset = "unsure";
+  weightsAnswers.practicalPreset = "unsure";
+  const unsureWeightsIds = getInterviewQuestions("weights", weightsAnswers).map((q) => q.id);
+  assert.equal(unsureWeightsIds.includes("interests_unsure_followup"), true);
+  assert.equal(unsureWeightsIds.includes("practical_unsure_followup"), true);
+
+  // Interests and Practical fit sections contain intros + preference questions only (no threshold/weight questions).
+  const interestsAnswers = createInitialInterviewAnswers("interests");
+  const interestsIds = getInterviewQuestions("interests", interestsAnswers).map((q) => q.id);
+  assert.equal(interestsIds[0], "intro:interests");
+  assert.equal(interestsIds.includes("interests_preset"), false);
+  assert.equal(interestsIds.includes("interests_dimensions"), false);
+  assert.equal(interestsIds.includes("interest_q:ui_pages"), true);
+
+  const practicalAnswers = createInitialInterviewAnswers("practical_fit");
+  const practicalIds = getInterviewQuestions("practical_fit", practicalAnswers).map((q) => q.id);
+  assert.equal(practicalIds[0], "intro:practical_fit");
+  assert.equal(practicalIds.includes("practical_preset"), false);
+  assert.equal(practicalIds.includes("practical_benefits_mode"), false);
+  assert.equal(practicalIds.includes("practical_salary"), true);
+
+  // Legacy skills scope starts with intro:skills followed by skills questions.
+  const skillsAnswers = createInitialInterviewAnswers("skills");
+  assert.deepEqual(
+    getInterviewQuestions("skills", skillsAnswers).map((q) => q.id),
+    ["intro:skills", "skills_preset", "skills_tuning", "review"],
   );
 
-  // Conditional unsure follow-up appears only when preset === "unsure".
-  const interestsAnswers = createInitialInterviewAnswers("interests");
-  const baseInterestsIds = getInterviewQuestions("interests", interestsAnswers).map((q) => q.id);
-  assert.equal(baseInterestsIds.includes("interests_unsure_followup"), false);
-  interestsAnswers.interestsPreset = "unsure";
-  const unsureInterestsIds = getInterviewQuestions("interests", interestsAnswers).map((q) => q.id);
-  assert.equal(unsureInterestsIds.includes("interests_unsure_followup"), true);
-
-  // Exact-question draft round-trip.
+  // Exact-question draft round-trip including practicalCoreWeight/practicalBenefitsWeight.
   const fullAnswers = createInitialInterviewAnswers("full");
   fullAnswers.practicalPreset = "unsure";
+  fullAnswers.practicalCoreWeight = "1.5";
+  fullAnswers.practicalBenefitsWeight = "0.5";
   const targetQuestionId = "practical_commute";
   const body = toInterviewDraftBody("full", "practical_fit", fullAnswers, targetQuestionId);
   assert.equal(body.answers.currentQuestionId, targetQuestionId);
@@ -675,8 +751,10 @@ test("getInterviewQuestions builds dynamic single-question sequence and persists
   assert.equal(restored.scope, "full");
   assert.equal(restored.currentStep, "practical_fit");
   assert.equal(restored.currentQuestionId, targetQuestionId);
+  assert.equal(restored.answers.practicalCoreWeight, "1.5");
+  assert.equal(restored.answers.practicalBenefitsWeight, "0.5");
 
-  // Legacy draft without currentQuestionId falls back to the first question of currentStep.
+  // Legacy draft without currentQuestionId falls back to the section intro of currentStep.
   const legacyBody = toInterviewDraftBody("full", "interests", fullAnswers);
   assert.equal(legacyBody.answers.currentQuestionId, undefined);
   const legacyRestored = fromInterviewDraftPayload({
@@ -684,11 +762,103 @@ test("getInterviewQuestions builds dynamic single-question sequence and persists
     updatedAt: "2026-12-19T12:00:00.000Z",
   });
   assert.equal(legacyRestored.currentStep, "interests");
-  assert.equal(legacyRestored.currentQuestionId, "interests_preset");
+  assert.equal(legacyRestored.currentQuestionId, "intro:interests");
 
-  // Unknown question ID falls back safely.
+  // Unknown question ID falls back safely to section start.
   assert.equal(
     resolveInterviewQuestionId("full", "practical_fit", fullAnswers, "removed_question"),
-    "practical_preset",
+    "intro:practical_fit",
   );
+});
+
+test("shouldAdvanceInterviewOnEnter advances safely on body, inputs, and closed select while ignoring textarea, open select, buttons, review, and modifiers", () => {
+  const baseCheck: EnterKeyAdvanceCheck = {
+    key: "Enter",
+    repeat: false,
+    shiftKey: false,
+    ctrlKey: false,
+    altKey: false,
+    metaKey: false,
+    isComposing: false,
+    defaultPrevented: false,
+    disabled: false,
+    isReview: false,
+    targetTagName: "BODY",
+    targetRole: null,
+    targetInputType: null,
+    isOpenSelect: false,
+    isContentEditable: false,
+    insideActionElement: false,
+    insideInterviewOrBody: true,
+  };
+
+  assert.equal(shouldAdvanceInterviewOnEnter(baseCheck), true);
+  assert.equal(
+    shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "DIV", targetRole: "tabpanel" }),
+    true,
+  );
+  assert.equal(
+    shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "SELECT", isOpenSelect: false }),
+    true,
+  );
+  assert.equal(
+    shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "INPUT", targetInputType: "radio" }),
+    true,
+  );
+  assert.equal(
+    shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "INPUT", targetInputType: "number" }),
+    true,
+  );
+  assert.equal(
+    shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "INPUT", targetInputType: "text" }),
+    true,
+  );
+  assert.equal(
+    shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "INPUT", targetInputType: "range" }),
+    true,
+  );
+
+  // Ignored interactive targets
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "TEXTAREA" }), false);
+  assert.equal(
+    shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "SELECT", isOpenSelect: true }),
+    false,
+  );
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "BUTTON" }), false);
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "A" }), false);
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, insideActionElement: true }), false);
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, targetRole: "button" }), false);
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, targetRole: "combobox" }), false);
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, isContentEditable: true }), false);
+  assert.equal(
+    shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "INPUT", targetInputType: "checkbox" }),
+    false,
+  );
+
+  // Ignored states & keys
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, key: "Space" }), false);
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, repeat: true }), false);
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, shiftKey: true }), false);
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, ctrlKey: true }), false);
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, metaKey: true }), false);
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, isComposing: true }), false);
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, defaultPrevented: true }), false);
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, disabled: true }), false);
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, isReview: true }), false);
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, insideInterviewOrBody: false }), false);
+});
+
+test("section intros and weight help entries provide concise copy and examples", () => {
+  for (const intro of Object.values(INTERVIEW_SECTION_INTROS)) {
+    assert.ok(intro.title.trim().length > 0);
+    assert.ok(intro.configures.trim().length > 0);
+    assert.ok(intro.affectsMatching.trim().length > 0);
+    assert.ok(intro.topics.length >= 3);
+  }
+  for (const help of Object.values(WEIGHT_HELP)) {
+    assert.ok(help.label.trim().length > 0);
+    assert.ok(help.summary.trim().length > 0);
+    assert.ok(help.details.trim().length > 0);
+    assert.ok(help.example.trim().length > 0);
+  }
 });

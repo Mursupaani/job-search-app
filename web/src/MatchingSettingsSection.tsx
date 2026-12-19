@@ -5,8 +5,10 @@ import { AlertBanner } from "./components/ui/AlertBanner.tsx";
 import { Badge } from "./components/ui/Badge.tsx";
 import { Button } from "./components/ui/Button.tsx";
 import { Field, inputClassName } from "./components/ui/Field.tsx";
+import { InfoPopover } from "./components/ui/InfoPopover.tsx";
 import {
   FIT_PRESETS,
+  WEIGHT_HELP,
   applyEssentialBonusRatio,
   computeEssentialBonusRatio,
   formatDecimalValue,
@@ -194,6 +196,7 @@ export function MatchingSettingsSection({
           ).map((item) => {
             const errId = fieldErrors[item.field] ? `${item.id}-error` : undefined;
             const hintId = `${item.id}-presets`;
+            const help = WEIGHT_HELP[item.field];
             const numericVal = Number(draft[item.field]);
             const sliderVal = Number.isFinite(numericVal)
               ? Math.max(0, Math.min(1, numericVal))
@@ -204,26 +207,37 @@ export function MatchingSettingsSection({
                 key={item.field}
                 className="space-y-3 rounded-xl border border-border-subtle bg-surface-subtle/50 p-4"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <label htmlFor={item.id} className="text-sm font-medium text-ink-primary">
-                    {item.label}
-                  </label>
-                  <input
-                    id={item.id}
-                    type="number"
-                    min="0"
-                    max="1"
-                    step="0.05"
-                    value={draft[item.field]}
-                    aria-invalid={fieldErrors[item.field] ? "true" : undefined}
-                    aria-describedby={joinDescribedBy(hintId, errId)}
-                    onChange={(event) => updateField(item.field, event.target.value)}
-                    disabled={disabled}
-                    className={inputClassName(
-                      Boolean(fieldErrors[item.field]),
-                      "tabular-nums !w-20 !py-1 !px-2 text-right",
-                    )}
-                  />
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-1.5">
+                      <label htmlFor={item.id} className="text-sm font-medium text-ink-primary">
+                        {item.label}
+                      </label>
+                      <InfoPopover
+                        label={help.label}
+                        details={help.details}
+                        example={help.example}
+                        align={item.field === "skillsMinimum" ? "left" : "right"}
+                      />
+                    </div>
+                    <input
+                      id={item.id}
+                      type="number"
+                      min="0"
+                      max="1"
+                      step="0.05"
+                      value={draft[item.field]}
+                      aria-invalid={fieldErrors[item.field] ? "true" : undefined}
+                      aria-describedby={joinDescribedBy(hintId, errId)}
+                      onChange={(event) => updateField(item.field, event.target.value)}
+                      disabled={disabled}
+                      className={inputClassName(
+                        Boolean(fieldErrors[item.field]),
+                        "tabular-nums !w-20 !py-1 !px-2 text-right",
+                      )}
+                    />
+                  </div>
+                  <p className="text-xs leading-relaxed text-ink-muted">{help.summary}</p>
                 </div>
 
                 <input
@@ -285,18 +299,24 @@ export function MatchingSettingsSection({
         >
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-2">
-              <h3 id="ms-ratio-heading" className="text-base font-semibold text-ink-primary">
-                Essential vs. bonus ratio
-              </h3>
+              <div className="inline-flex items-center gap-1.5">
+                <h3 id="ms-ratio-heading" className="text-base font-semibold text-ink-primary">
+                  Essential vs. bonus ratio
+                </h3>
+                <InfoPopover
+                  label={WEIGHT_HELP.essentialBonusRatio.label}
+                  details={WEIGHT_HELP.essentialBonusRatio.details}
+                  example={WEIGHT_HELP.essentialBonusRatio.example}
+                  align="left"
+                />
+              </div>
               <Badge variant="accent" className="tabular-nums">
                 {currentRatio !== null
                   ? `${formatDecimalValue(currentRatio)} : 1`
                   : "Custom (bonus 0)"}
               </Badge>
             </div>
-            <p className="text-xs text-ink-secondary">
-              Starts at 2.0 (essential requirements weigh twice as much as bonus skills).
-            </p>
+            <p className="text-xs text-ink-secondary">{WEIGHT_HELP.essentialBonusRatio.summary}</p>
           </div>
 
           <div className="space-y-2 rounded-xl border border-border-subtle bg-surface-subtle/50 p-4">
@@ -337,6 +357,14 @@ export function MatchingSettingsSection({
           <Field
             htmlFor="ms-benefits-mode"
             label="Benefits mode"
+            labelAction={
+              <InfoPopover
+                label={WEIGHT_HELP.benefitsMode.label}
+                details={WEIGHT_HELP.benefitsMode.details}
+                example={WEIGHT_HELP.benefitsMode.example}
+                align="left"
+              />
+            }
             hint={
               draft.benefitsMode === "capped_bonus"
                 ? "Unmentioned perks contribute 0 bonus and never trigger Needs review."
@@ -400,6 +428,15 @@ export function MatchingSettingsSection({
             <Field
               htmlFor="ms-benefits-max-bonus"
               label="Benefits max bonus (0.0 to 0.5)"
+              labelAction={
+                <InfoPopover
+                  label={WEIGHT_HELP.benefitsMaxBonus.label}
+                  details={WEIGHT_HELP.benefitsMaxBonus.details}
+                  example={WEIGHT_HELP.benefitsMaxBonus.example}
+                  align="left"
+                />
+              }
+              hint={WEIGHT_HELP.benefitsMaxBonus.summary}
               error={fieldErrors.benefitsMaxBonus}
               errorId="ms-benefits-max-bonus-error"
             >
@@ -424,6 +461,15 @@ export function MatchingSettingsSection({
               <Field
                 htmlFor="ms-practical-core-weight"
                 label="Core practical weight"
+                labelAction={
+                  <InfoPopover
+                    label={WEIGHT_HELP.practicalCoreWeight.label}
+                    details={WEIGHT_HELP.practicalCoreWeight.details}
+                    example={WEIGHT_HELP.practicalCoreWeight.example}
+                    align="left"
+                  />
+                }
+                hint={WEIGHT_HELP.practicalCoreWeight.summary}
                 error={fieldErrors.practicalCoreWeight}
                 errorId="ms-practical-core-weight-error"
               >
@@ -446,6 +492,15 @@ export function MatchingSettingsSection({
               <Field
                 htmlFor="ms-practical-benefits-weight"
                 label="Benefits weight"
+                labelAction={
+                  <InfoPopover
+                    label={WEIGHT_HELP.practicalBenefitsWeight.label}
+                    details={WEIGHT_HELP.practicalBenefitsWeight.details}
+                    example={WEIGHT_HELP.practicalBenefitsWeight.example}
+                    align="right"
+                  />
+                }
+                hint={WEIGHT_HELP.practicalBenefitsWeight.summary}
                 error={fieldErrors.practicalBenefitsWeight}
                 errorId="ms-practical-benefits-weight-error"
               >
@@ -534,6 +589,15 @@ export function MatchingSettingsSection({
                 <Field
                   htmlFor="ms-essential-weight"
                   label="Essential skill weight"
+                  labelAction={
+                    <InfoPopover
+                      label={WEIGHT_HELP.essentialSkillWeight.label}
+                      details={WEIGHT_HELP.essentialSkillWeight.details}
+                      example={WEIGHT_HELP.essentialSkillWeight.example}
+                      align="left"
+                    />
+                  }
+                  hint={WEIGHT_HELP.essentialSkillWeight.summary}
                   error={fieldErrors.essentialSkillWeight}
                   errorId="ms-essential-weight-error"
                 >
@@ -559,6 +623,15 @@ export function MatchingSettingsSection({
                 <Field
                   htmlFor="ms-bonus-weight"
                   label="Bonus skill weight"
+                  labelAction={
+                    <InfoPopover
+                      label={WEIGHT_HELP.bonusSkillWeight.label}
+                      details={WEIGHT_HELP.bonusSkillWeight.details}
+                      example={WEIGHT_HELP.bonusSkillWeight.example}
+                      align="right"
+                    />
+                  }
+                  hint={WEIGHT_HELP.bonusSkillWeight.summary}
                   error={fieldErrors.bonusSkillWeight}
                   errorId="ms-bonus-weight-error"
                 >
@@ -594,13 +667,23 @@ export function MatchingSettingsSection({
                     },
                     { field: "skillGapCredit", id: "ms-gap-credit", label: "Clear gap credit" },
                   ] as const
-                ).map((item) => {
+                ).map((item, idx) => {
                   const errId = fieldErrors[item.field] ? `${item.id}-error` : undefined;
+                  const help = WEIGHT_HELP[item.field];
                   return (
                     <Field
                       key={item.field}
                       htmlFor={item.id}
                       label={item.label}
+                      labelAction={
+                        <InfoPopover
+                          label={help.label}
+                          details={help.details}
+                          example={help.example}
+                          align={idx === 0 ? "left" : idx === 2 ? "right" : "center"}
+                        />
+                      }
+                      hint={help.summary}
                       error={fieldErrors[item.field]}
                       errorId={errId}
                     >
@@ -655,13 +738,23 @@ export function MatchingSettingsSection({
                       label: "Industry weight",
                     },
                   ] as const
-                ).map((item) => {
+                ).map((item, idx) => {
                   const errId = fieldErrors[item.field] ? `${item.id}-error` : undefined;
+                  const help = WEIGHT_HELP[item.field];
                   return (
                     <Field
                       key={item.field}
                       htmlFor={item.id}
                       label={item.label}
+                      labelAction={
+                        <InfoPopover
+                          label={help.label}
+                          details={help.details}
+                          example={help.example}
+                          align={idx === 0 ? "left" : idx === 3 ? "right" : "center"}
+                        />
+                      }
+                      hint={help.summary}
                       error={fieldErrors[item.field]}
                       errorId={errId}
                     >
@@ -705,13 +798,23 @@ export function MatchingSettingsSection({
                       label: "Clear mismatch rating",
                     },
                   ] as const
-                ).map((item) => {
+                ).map((item, idx) => {
                   const errId = fieldErrors[item.field] ? `${item.id}-error` : undefined;
+                  const help = WEIGHT_HELP[item.field];
                   return (
                     <Field
                       key={item.field}
                       htmlFor={item.id}
                       label={item.label}
+                      labelAction={
+                        <InfoPopover
+                          label={help.label}
+                          details={help.details}
+                          example={help.example}
+                          align={idx === 0 ? "left" : idx === 2 ? "right" : "center"}
+                        />
+                      }
+                      hint={help.summary}
                       error={fieldErrors[item.field]}
                       errorId={errId}
                     >
