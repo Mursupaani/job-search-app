@@ -868,6 +868,21 @@ posting **Applied** during assessment.
 Verify that a submitted CV renders with its saved email and layout after
 changing the profile email and default template.
 
+#### Remaining milestone slices
+
+Slices 1–5 are deferred until selected. Start each slice with one short GitHub
+issue and, for new subsystems, schemas, or security boundaries, a design
+interview and 1-page Design Card; keep **Tier 1** gates in their own separate
+small PRs.
+
+| Slice | Review tier | Scope |
+| --- | --- | --- |
+| **1 — Gemini AI gateway, redaction, preview/confirm, and spending caps** | **Tier 1** *(separate gate PR)* | Encrypted Gemini API key (`store: false`), PII/employer redaction, **Send** → **Confirm** flow surviving restarts, atomic monthly token/spending reservations (`Europe/Helsinki` reset), model/price table, ECB USD/EUR rate, 30-day metadata-only logs, and AI settings UI. |
+| **2 — Posting assessments, auto-rescoring, and results views (+ paste-CV extract)** | **Tier 2** | `posting_assessments`, `assessment_criteria`, `background_jobs`; transactional save + queue; background worker using the AI gateway (fixed fixtures in CI) + `server/src/matching-scoring.ts`; **Matches / Needs review / Incomplete / Below minimums** views; automatic local re-scoring on settings/profile changes; paste-CV text extraction into unconfirmed career facts. |
+| **3 — Isolated Typst preview and PDF sandbox** | **Tier 1** *(separate gate PR)* | Pinned Typst compiler and fonts, app-controlled built-in CV and cover-letter `.typ` templates, networkless per-render project root, and literal-text escaping (`#`, `$`, URL schemes). |
+| **4 — CV and cover-letter drafting, diff, consistency checks, and export** | **Tier 2** | `documents`, `document_versions`, `document_templates`; explicit **Generate CV / Generate cover letter / Generate both** triggers; EN/FI language handling; CV diff and cross-draft consistency checks; rich-text cover-letter editor, **Copy letter**, preview refresh, and **Download PDF**. |
+| **5 — Application tracking, companies, and replies** | **Tier 2** | `applications`, `application_replies`, `companies`; **Mark as applied** with immutable CV/cover-letter version snapshots (preserving saved contact details and layout) and frozen scores; **Log reply** timeline; company pages and on-demand summaries. |
+
 ### First development issues
 
 1. **Verify the PR review workflow.** Use a small test PR to verify that the
