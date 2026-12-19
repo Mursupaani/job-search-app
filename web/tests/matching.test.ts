@@ -1,0 +1,567 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  applyEssentialBonusRatio,
+  buildConfirmPayload,
+  buildInterviewSuggestions,
+  buildPreferenceDiffRows,
+  buildSettingsDiffRows,
+  computeEssentialBonusRatio,
+  createDefaultMatchingSettings,
+  createDefaultPreferenceDraft,
+  createInitialInterviewAnswers,
+  fitPresetToMinimum,
+  formatWeightConflictMessage,
+  formatWeightConflictsSummary,
+  fromInterviewDraftPayload,
+  getStepsForScope,
+  isConfirmInterviewResponse,
+  isInterviewDraftPayload,
+  isMatchingBundle,
+  isMatchingSettings,
+  isPreferenceRecord,
+  isWeightConflict,
+  minimumToFitPreset,
+  settingsToDraft,
+  toInterviewDraftBody,
+  validatePreferenceDraft,
+  validateSettingsDraft,
+  type MatchingSettings,
+  type PreferenceRecord,
+  type WeightConflict,
+} from "../src/matching.ts";
+
+test("createDefaultMatchingSettings matches server defaults and omits timestamps from validated input", () => {
+  const defaults = createDefaultMatchingSettings();
+  assert.deepEqual(defaults, {
+    skillsMinimum: 0.7,
+    interestsMinimum: 0.7,
+    practicalFitMinimum: 0.7,
+    essentialSkillWeight: 2,
+    bonusSkillWeight: 1,
+    skillFullCredit: 1,
+    skillPartialCredit: 0.5,
+    skillGapCredit: 0,
+    interestDayToDayWeight: 1,
+    interestRoleWeight: 1,
+    interestCompanyAndTeamWeight: 1,
+    interestIndustryWeight: 1,
+    interestClearFitRating: 1,
+    interestPartialFitRating: 0.5,
+    interestMismatchRating: 0,
+    benefitsMode: "capped_bonus",
+    benefitsMaxBonus: 0.1,
+    practicalCoreWeight: 1,
+    practicalBenefitsWeight: 0.25,
+    unclearHybridOfficePolicy: "needs_review",
+    setupCompletedAt: null,
+    updatedAt: null,
+  });
+
+  const draft = settingsToDraft(defaults);
+  const validated = validateSettingsDraft(draft);
+  assert.equal(validated.ok, true);
+  if (validated.ok) {
+    assert.equal(Object.hasOwn(validated.value, "setupCompletedAt"), false);
+    assert.equal(Object.hasOwn(validated.value, "updatedAt"), false);
+    assert.equal(validated.value.essentialSkillWeight, 2);
+    assert.equal(validated.value.benefitsMode, "capped_bonus");
+  }
+});
+
+test("fit presets and essential-to-bonus ratio helpers map exact values", () => {
+  assert.equal(fitPresetToMinimum("stretch"), 0.5);
+  assert.equal(fitPresetToMinimum("solid"), 0.7);
+  assert.equal(fitPresetToMinimum("close"), 0.85);
+  assert.equal(fitPresetToMinimum("exact"), 1.0);
+
+  assert.equal(minimumToFitPreset(0.5), "stretch");
+  assert.equal(minimumToFitPreset(0.7), "solid");
+  assert.equal(minimumToFitPreset(0.85), "close");
+  assert.equal(minimumToFitPreset(1), "exact");
+  assert.equal(minimumToFitPreset(0.72), null);
+
+  assert.equal(computeEssentialBonusRatio(2, 1), 2);
+  assert.equal(computeEssentialBonusRatio(3, 1.5), 2);
+  assert.equal(computeEssentialBonusRatio(2, 0), null);
+
+  assert.deepEqual(applyEssentialBonusRatio(2.5, 1), {
+    essentialSkillWeight: 2.5,
+    bonusSkillWeight: 1,
+  });
+  assert.deepEqual(applyEssentialBonusRatio(2.5, 0), {
+    essentialSkillWeight: 2.5,
+    bonusSkillWeight: 1,
+  });
+  assert.deepEqual(applyEssentialBonusRatio(3, 2), {
+    essentialSkillWeight: 6,
+    bonusSkillWeight: 2,
+  });
+});
+
+test("validateSettingsDraft rejects invalid decimals, bounds, and ordering constraints", () => {
+  const base = settingsToDraft(createDefaultMatchingSettings());
+
+  const invalid = validateSettingsDraft({
+    ...base,
+    skillsMinimum: "1.2",
+    essentialSkillWeight: "0",
+    bonusSkillWeight: "0",
+    skillFullCredit: "0.4",
+    skillPartialCredit: "0.6",
+    skillGapCredit: "0.7",
+    interestClearFitRating: "0.4",
+    interestPartialFitRating: "0.5",
+    interestMismatchRating: "0.6",
+    benefitsMaxBonus: "0.6",
+    interestRoleWeight: "1.12345",
+  });
+
+  assert.equal(invalid.ok, false);
+  if (!invalid.ok) {
+    assert.ok(invalid.fieldErrors.skillsMinimum);
+    assert.ok(invalid.fieldErrors.essentialSkillWeight);
+    assert.ok(invalid.fieldErrors.skillPartialCredit);
+    assert.ok(invalid.fieldErrors.skillGapCredit);
+    assert.ok(invalid.fieldErrors.interestPartialFitRating);
+    assert.ok(invalid.fieldErrors.interestMismatchRating);
+    assert.ok(invalid.fieldErrors.benefitsMaxBonus);
+    assert.ok(invalid.fieldErrors.interestRoleWeight);
+  }
+});
+
+test("runtime payload guards accept valid matching payloads and reject malformed variants", () => {
+  const settings: MatchingSettings = {
+    ...createDefaultMatchingSettings(),
+    setupCompletedAt: "2026-12-18T10:00:00.000Z",
+    updatedAt: "2026-12-18T10:00:00.000Z",
+  };
+  const preference: PreferenceRecord = {
+    id: 1,
+    pool: "core_practical",
+    label: "Base salary",
+    criterionKey: "salary",
+    status: "decided",
+    preferenceValue: 1,
+    multiplier: 1.5,
+    valueType: "numeric_range",
+    targetValue: 4500,
+    zeroScoreValue: 3200,
+    numericUnit: "EUR/month",
+    categoryRatings: null,
+    notes: "Gross monthly",
+    sortOrder: 0,
+    source: "interview",
+    createdAt: "2026-12-18T10:00:00.000Z",
+    updatedAt: "2026-12-18T10:00:00.000Z",
+  };
+  const conflict: WeightConflict = {
+    pool: "day_to_day",
+    direction: "positive",
+    mildPreference: { id: 2, label: "TypeScript", multiplier: 3 },
+    strongPreference: { id: 3, label: "Automated tests", multiplier: 1 },
+    maxAllowedMultiplier: 2,
+  };
+  const draftPayload = {
+    draft: {
+      version: 1,
+      scope: "full",
+      currentStep: "interests",
+      answers: { skillsPreset: "solid" },
+    },
+    updatedAt: "2026-12-18T10:05:00.000Z",
+  };
+
+  assert.equal(isMatchingSettings(settings), true);
+  assert.equal(isPreferenceRecord(preference), true);
+  assert.equal(isWeightConflict(conflict), true);
+  assert.equal(isInterviewDraftPayload(draftPayload), true);
+  assert.equal(
+    isMatchingBundle({ settings, preferences: [preference], interviewDraft: draftPayload }),
+    true,
+  );
+  assert.equal(
+    isConfirmInterviewResponse({ settings, preferences: [preference], interviewDraft: null }),
+    true,
+  );
+
+  assert.equal(isMatchingSettings({ ...settings, benefitsMode: "invalid" }), false);
+  assert.equal(isMatchingSettings({ ...settings, skillsMinimum: Number.NaN }), false);
+  assert.equal(
+    isPreferenceRecord({ ...preference, status: "unsure", preferenceValue: 0.5 }),
+    false,
+  );
+  assert.equal(
+    isPreferenceRecord({ ...preference, status: "decided", preferenceValue: null }),
+    false,
+  );
+  assert.equal(isWeightConflict({ ...conflict, maxAllowedMultiplier: -1 }), false);
+  assert.equal(
+    isInterviewDraftPayload({
+      draft: { version: 2, scope: "full", currentStep: "skills", answers: {} },
+      updatedAt: "2026-12-18T10:05:00.000Z",
+    }),
+    false,
+  );
+});
+
+test("validatePreferenceDraft supports qualitative, numeric_range, categorical, unsure, and pool restrictions", () => {
+  const qual = validatePreferenceDraft({
+    ...createDefaultPreferenceDraft("day_to_day"),
+    label: "  Automated testing  ",
+    status: "decided",
+    preferenceValue: "1",
+    multiplier: "1.5",
+    notes: "  CI & unit tests  ",
+  });
+  assert.deepEqual(qual, {
+    ok: true,
+    value: {
+      pool: "day_to_day",
+      label: "Automated testing",
+      criterionKey: null,
+      status: "decided",
+      preferenceValue: 1,
+      multiplier: 1.5,
+      valueType: "qualitative",
+      targetValue: null,
+      zeroScoreValue: null,
+      numericUnit: null,
+      categoryRatings: null,
+      notes: "CI & unit tests",
+      sortOrder: 0,
+      source: "manual",
+    },
+  });
+
+  const unsureNumeric = validatePreferenceDraft({
+    ...createDefaultPreferenceDraft("core_practical"),
+    label: "Commute time",
+    criterionKey: "location_commute",
+    status: "unsure",
+    preferenceValue: "0.5",
+    multiplier: "1",
+    valueType: "numeric_range",
+    targetValue: "",
+    zeroScoreValue: "",
+    numericUnit: "minutes",
+  });
+  assert.equal(unsureNumeric.ok, true);
+  if (unsureNumeric.ok) {
+    assert.equal(unsureNumeric.value.status, "unsure");
+    assert.equal(unsureNumeric.value.preferenceValue, null);
+    assert.equal(unsureNumeric.value.targetValue, null);
+    assert.equal(unsureNumeric.value.zeroScoreValue, null);
+  }
+
+  const categorical = validatePreferenceDraft({
+    ...createDefaultPreferenceDraft("core_practical"),
+    label: "Work arrangement",
+    criterionKey: "work_arrangement",
+    status: "decided",
+    preferenceValue: "1",
+    multiplier: "1",
+    valueType: "categorical",
+    categoryRatingRows: [
+      { key: "remote", rating: "1" },
+      { key: "hybrid", rating: "0.7" },
+      { key: "on_site", rating: "0.2" },
+    ],
+  });
+  assert.equal(categorical.ok, true);
+  if (categorical.ok) {
+    assert.deepEqual(categorical.value.categoryRatings, {
+      remote: 1,
+      hybrid: 0.7,
+      on_site: 0.2,
+    });
+  }
+
+  const badInterestNumeric = validatePreferenceDraft({
+    ...createDefaultPreferenceDraft("role"),
+    label: "Salary",
+    status: "decided",
+    preferenceValue: "1",
+    valueType: "numeric_range",
+    targetValue: "4500",
+    zeroScoreValue: "3000",
+  });
+  assert.equal(badInterestNumeric.ok, false);
+  if (!badInterestNumeric.ok) {
+    assert.ok(badInterestNumeric.fieldErrors.valueType);
+  }
+
+  const badNumericEqual = validatePreferenceDraft({
+    ...createDefaultPreferenceDraft("core_practical"),
+    label: "Salary",
+    status: "decided",
+    preferenceValue: "1",
+    valueType: "numeric_range",
+    targetValue: "4000",
+    zeroScoreValue: "4000",
+  });
+  assert.equal(badNumericEqual.ok, false);
+  if (!badNumericEqual.ok) {
+    assert.ok(badNumericEqual.fieldErrors.zeroScoreValue);
+  }
+
+  const badNumericMissing = validatePreferenceDraft({
+    ...createDefaultPreferenceDraft("core_practical"),
+    label: "Salary",
+    status: "decided",
+    preferenceValue: "0.5",
+    valueType: "numeric_range",
+    targetValue: "",
+    zeroScoreValue: "",
+  });
+  assert.equal(badNumericMissing.ok, false);
+  if (!badNumericMissing.ok) {
+    assert.ok(badNumericMissing.fieldErrors.targetValue);
+    assert.ok(badNumericMissing.fieldErrors.zeroScoreValue);
+  }
+
+  const badCategorical = validatePreferenceDraft({
+    ...createDefaultPreferenceDraft("core_practical"),
+    label: "Contract type",
+    status: "decided",
+    preferenceValue: "0.5",
+    valueType: "categorical",
+    categoryRatingRows: [{ key: "Invalid Key", rating: "1.5" }],
+  });
+  assert.equal(badCategorical.ok, false);
+  if (!badCategorical.ok) {
+    assert.ok(badCategorical.fieldErrors.categoryRatings);
+  }
+});
+
+test("formatWeightConflictMessage and formatWeightConflictsSummary highlight items and maxAllowedMultiplier", () => {
+  const conflict: WeightConflict = {
+    pool: "day_to_day",
+    direction: "positive",
+    mildPreference: { id: 2, label: "TypeScript", multiplier: 3 },
+    strongPreference: { id: 3, label: "Automated tests", multiplier: 1 },
+    maxAllowedMultiplier: 2,
+  };
+  const msg = formatWeightConflictMessage(conflict);
+  assert.match(msg, /Day-to-day work/);
+  assert.match(msg, /TypeScript/);
+  assert.match(msg, /Automated tests/);
+  assert.match(msg, /2/);
+
+  const summary = formatWeightConflictsSummary([conflict]);
+  assert.match(summary, /Day-to-day work/);
+  assert.match(summary, /Max allowed multiplier: 2/);
+});
+
+test("getStepsForScope returns full and category-scoped interview steps", () => {
+  assert.deepEqual(getStepsForScope("full"), ["skills", "interests", "practical_fit", "review"]);
+  assert.deepEqual(getStepsForScope("skills"), ["skills", "review"]);
+  assert.deepEqual(getStepsForScope("interests"), ["interests", "review"]);
+  assert.deepEqual(getStepsForScope("practical_fit"), ["practical_fit", "review"]);
+});
+
+test("buildInterviewSuggestions maps presets, deeper unsure follow-ups, dimension weights, and existing preference IDs", () => {
+  const currentSettings = createDefaultMatchingSettings();
+  const existingSalary: PreferenceRecord = {
+    id: 42,
+    pool: "core_practical",
+    label: "Base salary",
+    criterionKey: "salary",
+    status: "decided",
+    preferenceValue: 1,
+    multiplier: 1,
+    valueType: "numeric_range",
+    targetValue: 3800,
+    zeroScoreValue: 2800,
+    numericUnit: "EUR/month",
+    categoryRatings: null,
+    notes: null,
+    sortOrder: 0,
+    source: "interview",
+    createdAt: "2026-12-18T10:00:00.000Z",
+    updatedAt: "2026-12-18T10:00:00.000Z",
+  };
+
+  const answers = createInitialInterviewAnswers("full");
+  answers.skillsPreset = "unsure";
+  answers.skillsFollowupStrictness = "flexible";
+  answers.skillsFollowupPartial = "generous";
+  answers.skillsRatio = 1.5;
+
+  answers.interestsPreset = "close";
+  answers.dimensionDayToDay = "high";
+  answers.dimensionRole = "medium";
+  answers.dimensionCompany = "high";
+  answers.dimensionIndustry = "low";
+  answers.scaleResponses.ui_pages = "1";
+  answers.scaleResponses.mentorship = "1";
+  answers.scaleResponses.sole_dev = "-0.5";
+  answers.scaleResponses.legacy_maintenance = "unsure";
+
+  answers.practicalPreset = "stretch";
+  answers.salaryScale = "1";
+  answers.salaryTarget = "4200";
+  answers.salaryZero = "3000";
+  answers.salaryUnit = "EUR/month";
+  answers.workArrangementChoice = "onsite_preferred";
+  answers.workArrangementScale = "0.5";
+  answers.unclearHybridOfficePolicy = "needs_review";
+  answers.benefitsMode = "weighted";
+  answers.benefitsMaxBonus = "0.15";
+  answers.scaleResponses.benefit_learning = "0.5";
+
+  const result = buildInterviewSuggestions(answers, "full", currentSettings, [existingSalary]);
+
+  assert.equal(result.suggestedSettings.skillsMinimum, 0.55);
+  assert.equal(result.suggestedSettings.essentialSkillWeight, 1.5);
+  assert.equal(result.suggestedSettings.skillPartialCredit, 0.7);
+  assert.equal(result.suggestedSettings.interestsMinimum, 0.85);
+  assert.equal(result.suggestedSettings.interestDayToDayWeight, 1.5);
+  assert.equal(result.suggestedSettings.interestIndustryWeight, 0.5);
+  assert.equal(result.suggestedSettings.practicalFitMinimum, 0.5);
+  assert.equal(result.suggestedSettings.benefitsMode, "weighted");
+  assert.equal(result.suggestedSettings.unclearHybridOfficePolicy, "needs_review");
+
+  assert.ok(result.explanations.skillsMinimum);
+  assert.ok(result.explanations.interestsMinimum);
+  assert.ok(result.explanations.practicalFitMinimum);
+
+  const salaryPref = result.suggestedPreferences.find((p) => p.input.criterionKey === "salary");
+  assert.ok(salaryPref);
+  assert.equal(salaryPref.existingId, 42);
+  assert.equal(salaryPref.input.valueType, "numeric_range");
+  assert.equal(salaryPref.input.targetValue, 4200);
+  assert.equal(salaryPref.input.zeroScoreValue, 3000);
+  assert.equal(salaryPref.input.source, "interview");
+
+  const unsurePref = result.suggestedPreferences.find((p) => p.key === "legacy_maintenance");
+  assert.ok(unsurePref);
+  assert.equal(unsurePref.input.status, "unsure");
+  assert.equal(unsurePref.input.preferenceValue, null);
+
+  const workArrPref = result.suggestedPreferences.find((p) => p.input.criterionKey === "work_arrangement");
+  assert.ok(workArrPref);
+  assert.equal(workArrPref.input.valueType, "categorical");
+  assert.equal(workArrPref.input.categoryRatings?.on_site, 1);
+
+  // Scoped re-interview only includes settings & preferences for that category.
+  const skillsOnly = buildInterviewSuggestions(answers, "skills", currentSettings, [existingSalary]);
+  assert.equal(skillsOnly.suggestedSettings.interestsMinimum, undefined);
+  assert.equal(skillsOnly.suggestedSettings.practicalFitMinimum, undefined);
+  assert.equal(skillsOnly.suggestedPreferences.length, 0);
+});
+
+test("side-by-side diff helpers, confirm payload builder, and draft serialization preserve only selected items and depth <= 6", () => {
+  const currentSettings = createDefaultMatchingSettings();
+  const answers = createInitialInterviewAnswers("interests");
+  answers.interestsPreset = "close";
+  answers.dimensionDayToDay = "high";
+  answers.scaleResponses.ui_pages = "1";
+  answers.scaleResponses.mentorship = "0.5";
+
+  const suggestions = buildInterviewSuggestions(answers, "interests", currentSettings, []);
+  const settingRows = buildSettingsDiffRows(
+    currentSettings,
+    suggestions.suggestedSettings,
+    suggestions.explanations,
+  );
+  const interestsMinRow = settingRows.find((r) => r.field === "interestsMinimum");
+  assert.ok(interestsMinRow);
+  assert.equal(interestsMinRow.currentDisplay, "0.7");
+  assert.equal(interestsMinRow.suggestedDisplay, "0.85");
+  assert.equal(interestsMinRow.changed, true);
+
+  const prefRows = buildPreferenceDiffRows([], suggestions.suggestedPreferences);
+  assert.equal(prefRows.length, 2);
+  assert.equal(prefRows[0].changeType, "new");
+
+  const confirmBody = buildConfirmPayload(
+    new Set(["interestsMinimum"]),
+    suggestions.suggestedSettings,
+    new Set(["ui_pages"]),
+    suggestions.suggestedPreferences,
+  );
+  assert.deepEqual(confirmBody.settings, { interestsMinimum: 0.85 });
+  assert.equal(confirmBody.preferences?.upsert.length, 1);
+  assert.equal(confirmBody.preferences?.upsert[0].pool, "day_to_day");
+
+  const draftBody = toInterviewDraftBody("interests", "interests", answers);
+  assert.equal(draftBody.version, 1);
+  assert.equal(draftBody.scope, "interests");
+  assert.equal(draftBody.currentStep, "interests");
+
+  const restored = fromInterviewDraftPayload({
+    draft: draftBody,
+    updatedAt: "2026-12-18T11:00:00.000Z",
+  });
+  assert.equal(restored.scope, "interests");
+  assert.equal(restored.currentStep, "interests");
+  assert.equal(restored.answers.interestsPreset, "close");
+  assert.equal(restored.answers.scaleResponses.ui_pages, "1");
+});
+
+test("buildInterviewSuggestions preserves valid numeric_range bounds on unsure/0 answers and falls back when bounds are invalid", () => {
+  const currentSettings = createDefaultMatchingSettings();
+  const existingSalary: PreferenceRecord = {
+    id: 42,
+    pool: "core_practical",
+    label: "Base salary",
+    criterionKey: "salary",
+    status: "decided",
+    preferenceValue: 1,
+    multiplier: 1,
+    valueType: "numeric_range",
+    targetValue: 4000,
+    zeroScoreValue: 3000,
+    numericUnit: "EUR/month",
+    categoryRatings: null,
+    notes: null,
+    sortOrder: 0,
+    source: "interview",
+    createdAt: "2026-12-18T10:00:00.000Z",
+    updatedAt: "2026-12-18T10:00:00.000Z",
+  };
+
+  // Case 1: scale is "0" (No preference) with valid bounds -> keeps bounds so Review can activate safely.
+  const noPrefAnswers = createInitialInterviewAnswers("practical_fit");
+  noPrefAnswers.salaryScale = "0";
+  noPrefAnswers.salaryTarget = "4500";
+  noPrefAnswers.salaryZero = "3200";
+  const noPrefRes = buildInterviewSuggestions(noPrefAnswers, "practical_fit", currentSettings, []);
+  const noPrefSalary = noPrefRes.suggestedPreferences.find((p) => p.key === "salary");
+  assert.ok(noPrefSalary);
+  assert.equal(noPrefSalary.input.status, "decided");
+  assert.equal(noPrefSalary.input.preferenceValue, 0);
+  assert.equal(noPrefSalary.input.targetValue, 4500);
+  assert.equal(noPrefSalary.input.zeroScoreValue, 3200);
+
+  // Case 2: active scale with equal bounds and no existing preference -> downgrades to unsure with null bounds.
+  const badBoundsAnswers = createInitialInterviewAnswers("practical_fit");
+  badBoundsAnswers.commuteScale = "1";
+  badBoundsAnswers.commuteTarget = "30";
+  badBoundsAnswers.commuteZero = "30";
+  const badBoundsRes = buildInterviewSuggestions(badBoundsAnswers, "practical_fit", currentSettings, []);
+  const badCommute = badBoundsRes.suggestedPreferences.find((p) => p.key === "location_commute");
+  assert.ok(badCommute);
+  assert.equal(badCommute.input.status, "unsure");
+  assert.equal(badCommute.input.preferenceValue, null);
+  assert.equal(badCommute.input.targetValue, null);
+  assert.equal(badCommute.input.zeroScoreValue, null);
+
+  // Case 3: unsure scale with invalid draft bounds falls back to existing valid bounds if present.
+  const fallbackAnswers = createInitialInterviewAnswers("practical_fit");
+  fallbackAnswers.salaryScale = "unsure";
+  fallbackAnswers.salaryTarget = "3500";
+  fallbackAnswers.salaryZero = "3500";
+  const fallbackRes = buildInterviewSuggestions(
+    fallbackAnswers,
+    "practical_fit",
+    currentSettings,
+    [existingSalary],
+  );
+  const fallbackSalary = fallbackRes.suggestedPreferences.find((p) => p.key === "salary");
+  assert.ok(fallbackSalary);
+  assert.equal(fallbackSalary.input.status, "unsure");
+  assert.equal(fallbackSalary.input.targetValue, 4000);
+  assert.equal(fallbackSalary.input.zeroScoreValue, 3000);
+});

@@ -2,10 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { checkSession, signIn, signOut } from "./api.ts";
 import { CareerProfileWorkspace } from "./CareerProfileWorkspace.tsx";
+import { MatchingWorkspace } from "./MatchingWorkspace.tsx";
 import { PostingsWorkspace } from "./PostingsWorkspace.tsx";
 
 type ViewState = "loading" | "signed-out" | "signed-in" | "error";
-type WorkspaceSection = "postings" | "profile";
+type WorkspaceSection = "postings" | "profile" | "matching";
 
 export function App() {
   const [view, setView] = useState<ViewState>("loading");
@@ -168,6 +169,18 @@ export function App() {
               >
                 Career profile
               </button>
+              <button
+                type="button"
+                className={
+                  activeSection === "matching"
+                    ? "nav-button nav-button-active"
+                    : "nav-button"
+                }
+                aria-current={activeSection === "matching" ? "page" : undefined}
+                onClick={() => setActiveSection("matching")}
+              >
+                Matching
+              </button>
             </nav>
             <div className="shell-header-actions">
               <p role="status" aria-live="polite" className="status-message shell-status">
@@ -184,13 +197,20 @@ export function App() {
             </div>
           </header>
 
-          {activeSection === "postings" ? (
+          {activeSection === "postings" && (
             <PostingsWorkspace
               busy={busy}
               onSessionExpired={handleSessionExpired}
             />
-          ) : (
+          )}
+          {activeSection === "profile" && (
             <CareerProfileWorkspace
+              busy={busy}
+              onSessionExpired={handleSessionExpired}
+            />
+          )}
+          {activeSection === "matching" && (
+            <MatchingWorkspace
               busy={busy}
               onSessionExpired={handleSessionExpired}
             />

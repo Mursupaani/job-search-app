@@ -588,3 +588,273 @@ body {
 .danger-button {
   color: #cf222e;
 }
+
+.nav-button:focus-visible,
+.primary-button:focus-visible,
+.secondary-button:focus-visible,
+.filter-button:focus-visible,
+.range-slider:focus-visible {
+  outline: 2px solid #0969da;
+  outline-offset: 2px;
+}
+
+.matching-summary-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.matching-tablist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  border-bottom: 1px solid #d0d7de;
+  padding-bottom: 0.75rem;
+}
+
+.draft-resume-banner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  padding: 0.9rem 1rem;
+  background-color: #ddf4ff;
+  border: 1px solid #54aeff;
+  border-radius: 6px;
+}
+
+.matching-three-col {
+  display: grid;
+  gap: 1rem;
+}
+
+@media (min-width: 48rem) {
+  .matching-three-col {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.preset-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.25rem;
+}
+
+.slider-control-card {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.85rem 1rem;
+  background-color: #f6f8fa;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+}
+
+.slider-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.slider-header label {
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.range-slider {
+  width: 100%;
+  accent-color: #0969da;
+  cursor: pointer;
+}
+
+.scale-option-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.scale-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem 0.65rem;
+  font-size: 0.9rem;
+  background-color: #ffffff;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.scale-choice-selected {
+  background-color: #ddf4ff;
+  border-color: #0969da;
+}
+
+.categorical-row {
+  display: grid;
+  gap: 0.75rem;
+  align-items: end;
+}
+
+@media (min-width: 40rem) {
+  .categorical-row {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) auto;
+  }
+}
+
+.conflict-alert-box {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.9rem 1rem;
+  background-color: #ffebe9;
+  border: 1px solid #cf222e;
+  border-radius: 6px;
+  color: #17202a;
+}
+
+.conflict-alert-box h5 {
+  margin: 0;
+  font-size: 0.95rem;
+  color: #a40e26;
+}
+
+.conflict-list {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.conflict-list p {
+  margin: 0 0 0.35rem;
+}
+
+.interview-launcher-grid {
+  display: grid;
+  gap: 1rem;
+}
+
+@media (min-width: 44rem) {
+  .interview-launcher-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.interview-launch-card {
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+  padding: 1rem;
+  background-color: #ffffff;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+}
+
+.interview-launch-card h4 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.interview-question-card {
+  margin: 0;
+  padding: 0.9rem 1rem;
+  background-color: #ffffff;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  display: grid;
+  gap: 0.65rem;
+}
+
+.interview-question-card legend {
+  padding: 0 0.35rem;
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.preset-grid {
+  display: grid;
+  gap: 0.65rem;
+}
+
+@media (min-width: 40rem) {
+  .preset-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.preset-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.75rem;
+  background-color: #f6f8fa;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.preset-card-selected {
+  background-color: #ddf4ff;
+  border-color: #0969da;
+}
+
+.unsure-followup-box {
+  margin: 0;
+  padding: 0.65rem 0.85rem;
+  font-size: 0.88rem;
+  background-color: #fff8c5;
+  border: 1px solid #d4a72c;
+  border-radius: 6px;
+  color: #17202a;
+}
+
+.diff-table-wrap {
+  overflow-x: auto;
+}
+
+.diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.diff-table th,
+.diff-table td {
+  padding: 0.55rem 0.6rem;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid #eaeef2;
+}
+
+.diff-table thead th {
+  font-weight: 600;
+  background-color: #f6f8fa;
+}
+
+.diff-table input[type="number"],
+.diff-table select {
+  width: 100%;
+  min-width: 7rem;
+  padding: 0.35rem 0.5rem;
+  font: inherit;
+  border: 1px solid #afb8c1;
+  border-radius: 4px;
+  background-color: #ffffff;
+}
+
+.diff-pref-edit {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.interview-footer-nav {
+  display: grid;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid #d0d7de;
+}
