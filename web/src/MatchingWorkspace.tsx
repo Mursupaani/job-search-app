@@ -121,7 +121,12 @@ export function MatchingWorkspace({
     const title = index >= 0 ? questions[index].title : String(restored.currentStep).replace("_", " ");
     return {
       scope: restored.scope.replace("_", " "),
-      position: index >= 0 ? `Question ${index + 1} of ${questions.length}` : restored.currentStep,
+      position:
+        restored.currentStep === "review"
+          ? "Review"
+          : index >= 0
+            ? `Question ${index + 1} of ${questions.length - 1}`
+            : restored.currentStep,
       title,
       updatedAt: new Date(interviewDraft.updatedAt).toLocaleString(),
     };

@@ -566,7 +566,7 @@ export function MatchingPreferencesSection({
                   <label
                     key={opt.value}
                     className={[
-                      "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
+                      "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-1",
                       checked
                         ? activeStyle
                         : "border-border-strong bg-surface-card text-ink-secondary hover:text-ink-primary",
@@ -599,7 +599,7 @@ export function MatchingPreferencesSection({
 
               <label
                 className={[
-                  "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-1",
                   draft.status === "unsure"
                     ? "border-warning-border bg-warning-soft text-warning-ink"
                     : "border-border-strong bg-surface-card text-ink-secondary hover:text-ink-primary",

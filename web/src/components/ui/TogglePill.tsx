@@ -18,7 +18,7 @@ export function TogglePill({
   return (
     <label
       className={[
-        "inline-flex select-none items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors",
+        "inline-flex select-none items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-1",
         disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
         checked
           ? "border-accent-border bg-accent-soft text-accent-ink"

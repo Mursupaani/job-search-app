@@ -167,7 +167,7 @@ function SegmentedScalePicker({
             <label
               key={opt.value}
               className={[
-                "flex cursor-pointer flex-col items-center justify-center rounded-xl border px-3 py-3 text-center transition-all",
+                "flex cursor-pointer flex-col items-center justify-center rounded-xl border px-3 py-3 text-center transition-all focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-1",
                 checked
                   ? opt.activeClass
                   : "border-border-subtle bg-surface-card text-ink-secondary hover:border-border-strong hover:text-ink-primary",
@@ -192,7 +192,7 @@ function SegmentedScalePicker({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label
           className={[
-            "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+            "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-1",
             value === "unsure"
               ? "border-warning-border bg-warning-soft text-warning-ink"
               : "border-border-subtle bg-surface-subtle text-ink-secondary hover:border-border-strong hover:text-ink-primary",

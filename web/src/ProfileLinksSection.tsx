@@ -190,9 +190,9 @@ export function ProfileLinksSection({
     }
   }
 
-  async function commitReorder(nextLinks: ProfileLink[], movedLabel: string) {
+  async function commitReorder(nextLinks: ProfileLink[], movedId: number, movedLabel: string) {
     const previousLinks = links;
-    const newIndex = nextLinks.findIndex((item) => item.label === movedLabel);
+    const newIndex = nextLinks.findIndex((item) => item.id === movedId);
     onLinksChanged(nextLinks);
     setReordering(true);
     setStatusError(false);
@@ -229,7 +229,7 @@ export function ProfileLinksSection({
   function handleMoveButton(link: ProfileLink, direction: "up" | "down") {
     const nextLinks = moveProfileLink(links, link.id, direction);
     if (!nextLinks) return;
-    void commitReorder(nextLinks, link.label);
+    void commitReorder(nextLinks, link.id, link.label);
   }
 
   function handleDragStart(event: DragEvent<HTMLLIElement>, linkId: number) {
@@ -260,7 +260,7 @@ export function ProfileLinksSection({
     const draggedLink = links.find((item) => item.id === rawId);
     const nextLinks = reorderProfileLinksById(links, rawId, targetId);
     if (!draggedLink || !nextLinks) return;
-    void commitReorder(nextLinks, draggedLink.label);
+    void commitReorder(nextLinks, draggedLink.id, draggedLink.label);
   }
 
   function handleDragEnd() {

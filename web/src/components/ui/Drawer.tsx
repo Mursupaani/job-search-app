@@ -29,8 +29,11 @@ export function Drawer({
     if (!open) {
       return;
     }
+    const previousActive =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    panelRef.current?.focus();
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -43,6 +46,7 @@ export function Drawer({
     return () => {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", handleKeyDown);
+      previousActive?.focus();
     };
   }, [open, onClose]);
 
@@ -62,8 +66,9 @@ export function Drawer({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        tabIndex={-1}
         className={[
-          "relative z-10 flex h-full w-full flex-col border-l border-border-subtle bg-surface-card shadow-xl",
+          "relative z-10 flex h-full w-full flex-col border-l border-border-subtle bg-surface-card shadow-xl focus:outline-none",
           widthClass,
         ].join(" ")}
       >

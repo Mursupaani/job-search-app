@@ -74,7 +74,7 @@ export function Tabs<T extends string>({
             className={[
               "relative -mb-px inline-flex items-center gap-2 border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors whitespace-nowrap",
               selected
-                ? "border-accent text-accent-ink dark:text-accent-ink"
+                ? "border-accent text-accent-ink"
                 : "border-transparent text-ink-secondary hover:border-border-strong hover:text-ink-primary",
             ].join(" ")}
           >
