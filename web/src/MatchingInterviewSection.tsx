@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,6 +8,7 @@ import {
   Code2,
   Compass,
   HelpCircle,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -15,14 +16,17 @@ import { AlertBanner } from "./components/ui/AlertBanner.tsx";
 import { Badge } from "./components/ui/Badge.tsx";
 import { Button } from "./components/ui/Button.tsx";
 import { Field, inputClassName } from "./components/ui/Field.tsx";
+import { InfoPopover } from "./components/ui/InfoPopover.tsx";
 import {
   BENEFITS_MODES,
   FIT_PRESETS,
   HYBRID_OFFICE_POLICIES,
   INTERVIEW_BENEFIT_QUESTIONS,
   INTERVIEW_INTEREST_QUESTIONS,
+  INTERVIEW_SECTION_INTROS,
   POOL_META,
   PREFERENCE_SCALE_OPTIONS,
+  WEIGHT_HELP,
   buildConfirmPayload,
   buildInterviewSuggestions,
   buildPreferenceDiffRows,
@@ -33,6 +37,7 @@ import {
   getInterviewQuestions,
   getStepsForScope,
   parseDecimalInput,
+  shouldAdvanceInterviewOnEnter,
   type BenefitsMode,
   type DimensionImportance,
   type HybridOfficePolicy,
@@ -40,6 +45,7 @@ import {
   type InterviewPresetAnswer,
   type InterviewScaleAnswer,
   type InterviewScope,
+  type InterviewSectionId,
   type InterviewStepId,
   type MatchingSettings,
   type MatchingSettingsEditableField,
@@ -48,6 +54,7 @@ import {
   type PreferenceScaleValue,
   type SuggestedPreferenceItem,
   type WeightConflict,
+  type WeightHelpKey,
 } from "./matching.ts";
 import { confirmInterview } from "./matching-api.ts";
 
@@ -77,15 +84,17 @@ interface MatchingInterviewSectionProps {
 
 const SCOPE_TITLES: Record<InterviewScope, string> = {
   full: "Full setup interview",
-  skills: "Skills re-interview",
-  interests: "Interests re-interview",
-  practical_fit: "Practical fit re-interview",
+  interests: "Interests interview",
+  practical_fit: "Practical fit interview",
+  weights: "Weights & thresholds interview",
+  skills: "Skills weights interview",
 };
 
 const STEP_SHORT_LABELS: Record<InterviewStepId, string> = {
-  skills: "Skills",
   interests: "Interests",
   practical_fit: "Practical fit",
+  weights: "Weights & thresholds",
+  skills: "Skills weights",
   review: "Review",
 };
 
@@ -130,12 +139,20 @@ const SCALE_SEGMENTS: ReadonlyArray<{
 const DIMENSION_CHOICES: ReadonlyArray<{
   key: "dimensionDayToDay" | "dimensionRole" | "dimensionCompany" | "dimensionIndustry";
   pool: "day_to_day" | "role" | "company_and_team" | "industry";
+  helpKey: WeightHelpKey;
 }> = [
-  { key: "dimensionDayToDay", pool: "day_to_day" },
-  { key: "dimensionRole", pool: "role" },
-  { key: "dimensionCompany", pool: "company_and_team" },
-  { key: "dimensionIndustry", pool: "industry" },
+  { key: "dimensionDayToDay", pool: "day_to_day", helpKey: "interestDayToDayWeight" },
+  { key: "dimensionRole", pool: "role", helpKey: "interestRoleWeight" },
+  { key: "dimensionCompany", pool: "company_and_team", helpKey: "interestCompanyAndTeamWeight" },
+  { key: "dimensionIndustry", pool: "industry", helpKey: "interestIndustryWeight" },
 ];
+
+function SectionIcon({ section }: { section: InterviewSectionId }) {
+  if (section === "interests") return <Compass className="h-5 w-5" aria-hidden="true" />;
+  if (section === "practical_fit") return <Briefcase className="h-5 w-5" aria-hidden="true" />;
+  if (section === "weights") return <SlidersHorizontal className="h-5 w-5" aria-hidden="true" />;
+  return <Code2 className="h-5 w-5" aria-hidden="true" />;
+}
 
 function SegmentedScalePicker({
   name,
@@ -336,6 +353,7 @@ export function MatchingInterviewSection({
   const [prefMultiplierInputs, setPrefMultiplierInputs] = useState<Record<string, string>>({});
   const [selectedPreferenceKeys, setSelectedPreferenceKeys] = useState<Set<string>>(new Set());
   const [settingTextInputs, setSettingTextInputs] = useState<Record<string, string>>({});
+  const interviewContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!activeInterview || activeInterview.currentStep !== "review") {
@@ -385,14 +403,99 @@ export function MatchingInterviewSection({
     [],
   );
 
+  const activeQuestions = useMemo(
+    () => (activeInterview ? getInterviewQuestions(activeInterview.scope, activeInterview.answers) : []),
+    [activeInterview],
+  );
+  const activeQuestionIndex = useMemo(() => {
+    if (!activeInterview || activeQuestions.length === 0) return 0;
+    const found = activeQuestions.findIndex((q) => q.id === activeInterview.currentQuestionId);
+    return found >= 0 ? found : 0;
+  }, [activeInterview, activeQuestions]);
+  const activeCurrentQuestion = activeQuestions[activeQuestionIndex];
+  const activeIsReview = activeCurrentQuestion?.kind === "review";
+
+  useEffect(() => {
+    if (!activeInterview || !activeCurrentQuestion || activeIsReview) {
+      return;
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      const target = event.target instanceof Element ? event.target : null;
+      const inputType =
+        target instanceof HTMLInputElement ? target.type : null;
+      const isContentEditable =
+        target instanceof HTMLElement ? target.isContentEditable : false;
+      const insideActionElement =
+        target !== null &&
+        target.closest("button, a[href], [role='button'], [role='link']") !== null;
+      const insideInterviewOrBody =
+        target === null ||
+        target === document.body ||
+        target === document.documentElement ||
+        Boolean(interviewContainerRef.current?.contains(target));
+
+      const shouldAdvance = shouldAdvanceInterviewOnEnter({
+        key: event.key,
+        shiftKey: event.shiftKey,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        metaKey: event.metaKey,
+        isComposing: event.isComposing,
+        defaultPrevented: event.defaultPrevented,
+        disabled,
+        isReview: activeIsReview,
+        targetTagName: target?.tagName ?? null,
+        targetRole: target?.getAttribute("role") ?? null,
+        targetInputType: inputType,
+        isContentEditable,
+        insideActionElement,
+        insideInterviewOrBody,
+      });
+
+      if (!shouldAdvance) {
+        return;
+      }
+
+      const nextIndex = Math.min(activeQuestions.length - 1, activeQuestionIndex + 1);
+      const nextTarget = activeQuestions[nextIndex];
+      if (!nextTarget || !activeInterview) {
+        return;
+      }
+      event.preventDefault();
+      setStatusMessage("");
+      setStatusError(false);
+      setWeightConflicts([]);
+      onChangeInterview({
+        ...activeInterview,
+        currentStep: nextTarget.section,
+        currentQuestionId: nextTarget.id,
+      });
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    activeInterview,
+    activeCurrentQuestion,
+    activeIsReview,
+    activeQuestionIndex,
+    activeQuestions,
+    disabled,
+    onChangeInterview,
+  ]);
+
   // Launcher screen
   if (!activeInterview) {
     return (
       <div className="space-y-5">
         <p className="max-w-2xl text-sm text-ink-secondary">
-          Answer one focused question at a time with software-developer examples. Unsaved answers
-          stay in browser memory until you click <strong>Save &amp; continue later</strong> or{" "}
-          <strong>Confirm &amp; save</strong>.
+          Walk through the full interview or retake any standalone section. Press{" "}
+          <kbd className="rounded border border-border-strong bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-ink-primary">
+            Enter
+          </kbd>{" "}
+          to advance between questions. Unsaved answers stay in browser memory until you click{" "}
+          <strong>Save &amp; continue later</strong> or <strong>Confirm &amp; save</strong>.
         </p>
 
         <div className="grid gap-4 sm:grid-cols-2">
@@ -407,8 +510,8 @@ export function MatchingInterviewSection({
                   : "Full setup interview"}
               </h3>
               <p className="text-xs leading-relaxed text-ink-secondary">
-                Walk through Skills, Interests, and Practical fit one question at a time, then
-                review Current vs. Suggested values before applying.
+                Walk through Interests, Practical fit, and Weights &amp; thresholds with clear
+                section intros, then review Current vs. Suggested values before applying.
               </p>
             </div>
             <div>
@@ -422,30 +525,12 @@ export function MatchingInterviewSection({
           <div className="flex flex-col justify-between gap-4 rounded-xl border border-border-subtle bg-surface-card p-5 shadow-xs">
             <div className="space-y-2">
               <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-subtle text-ink-primary">
-                <Code2 className="h-4 w-4" aria-hidden="true" />
-              </div>
-              <h3 className="text-base font-semibold text-ink-primary">Skills re-interview</h3>
-              <p className="text-xs leading-relaxed text-ink-secondary">
-                Adjust only your skills match threshold, partial credit, and essential vs. bonus
-                emphasis.
-              </p>
-            </div>
-            <div>
-              <Button variant="secondary" disabled={disabled} onClick={() => onStartInterview("skills")}>
-                Start skills interview
-              </Button>
-            </div>
-          </div>
-
-          <div className="flex flex-col justify-between gap-4 rounded-xl border border-border-subtle bg-surface-card p-5 shadow-xs">
-            <div className="space-y-2">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-subtle text-ink-primary">
                 <Compass className="h-4 w-4" aria-hidden="true" />
               </div>
-              <h3 className="text-base font-semibold text-ink-primary">Interests re-interview</h3>
+              <h3 className="text-base font-semibold text-ink-primary">Interests</h3>
               <p className="text-xs leading-relaxed text-ink-secondary">
-                Update dimension priorities and preferences across day-to-day, role, team, and
-                industry.
+                Update only your preference levels across day-to-day work, role, company &amp;
+                team, and industry.
               </p>
             </div>
             <div>
@@ -454,7 +539,7 @@ export function MatchingInterviewSection({
                 disabled={disabled}
                 onClick={() => onStartInterview("interests")}
               >
-                Start interests interview
+                Start interests section
               </Button>
             </div>
           </div>
@@ -464,12 +549,10 @@ export function MatchingInterviewSection({
               <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-subtle text-ink-primary">
                 <Briefcase className="h-4 w-4" aria-hidden="true" />
               </div>
-              <h3 className="text-base font-semibold text-ink-primary">
-                Practical fit re-interview
-              </h3>
+              <h3 className="text-base font-semibold text-ink-primary">Practical fit</h3>
               <p className="text-xs leading-relaxed text-ink-secondary">
                 Revisit salary, remote/hybrid preference, commute, languages, contract, seniority,
-                and perks.
+                travel, and perks.
               </p>
             </div>
             <div>
@@ -478,7 +561,31 @@ export function MatchingInterviewSection({
                 disabled={disabled}
                 onClick={() => onStartInterview("practical_fit")}
               >
-                Start practical interview
+                Start practical fit section
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex flex-col justify-between gap-4 rounded-xl border border-border-subtle bg-surface-card p-5 shadow-xs">
+            <div className="space-y-2">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-subtle text-ink-primary">
+                <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <h3 className="text-base font-semibold text-ink-primary">
+                Weights &amp; thresholds
+              </h3>
+              <p className="text-xs leading-relaxed text-ink-secondary">
+                Tune category passing minimums, essential-vs-bonus skill ratio, partial credit,
+                interest dimension weights, and benefits mode independently.
+              </p>
+            </div>
+            <div>
+              <Button
+                variant="secondary"
+                disabled={disabled}
+                onClick={() => onStartInterview("weights")}
+              >
+                Start weights &amp; thresholds
               </Button>
             </div>
           </div>
@@ -489,13 +596,19 @@ export function MatchingInterviewSection({
 
   const steps = getStepsForScope(activeInterview.scope);
   const answers = activeInterview.answers;
-  const questions = getInterviewQuestions(activeInterview.scope, answers);
-  const foundIndex = questions.findIndex((q) => q.id === activeInterview.currentQuestionId);
-  const questionIndex = foundIndex >= 0 ? foundIndex : 0;
-  const currentQuestion = questions[questionIndex];
-  const isReview = currentQuestion.section === "review";
+  const questions = activeQuestions;
+  const questionIndex = activeQuestionIndex;
+  const currentQuestion = activeCurrentQuestion;
+  const isReview = currentQuestion.kind === "review";
+  const isIntro = currentQuestion.kind === "intro";
   const progressPercent = Math.round(((questionIndex + 1) / questions.length) * 100);
   const currentSectionIndex = Math.max(0, steps.indexOf(currentQuestion.section));
+  const actualQuestions = questions.filter((q) => q.kind === "question");
+  const currentQuestionOrdinal =
+    currentQuestion.kind === "question"
+      ? actualQuestions.findIndex((q) => q.id === currentQuestion.id) + 1
+      : 0;
+  const nonReviewSections = steps.filter((s): s is InterviewSectionId => s !== "review");
 
   function updateAnswers(patch: Partial<InterviewAnswers>) {
     if (!activeInterview) return;
@@ -745,24 +858,97 @@ export function MatchingInterviewSection({
   const matchedBenefitQ = benefitQuestionMap.get(currentQuestion.id);
 
   function renderQuestionBody() {
-    if (currentQuestion.id === "skills_preset") {
+    if (currentQuestion.kind === "intro" && currentQuestion.section !== "review") {
+      const intro = INTERVIEW_SECTION_INTROS[currentQuestion.section];
+      const sectionQuestionCount = questions.filter(
+        (q) => q.section === currentQuestion.section && q.kind === "question",
+      ).length;
+      const sectionNumber = nonReviewSections.indexOf(currentQuestion.section) + 1;
+
       return (
-        <PresetSelector
-          name="skills-preset"
-          value={answers.skillsPreset}
-          disabled={disabled}
-          onChange={(next) => updateAnswers({ skillsPreset: next })}
-        />
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent-soft text-accent-ink">
+              <SectionIcon section={currentQuestion.section} />
+            </div>
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="accent" className="tabular-nums">
+                  {nonReviewSections.length > 1
+                    ? `Section ${sectionNumber} of ${nonReviewSections.length}`
+                    : "Standalone section"}
+                </Badge>
+                <Badge variant="neutral" className="tabular-nums">
+                  {sectionQuestionCount} {sectionQuestionCount === 1 ? "question" : "questions"}
+                </Badge>
+              </div>
+              <p className="text-xs text-ink-muted">
+                You can retake this section on its own anytime later.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="rounded-xl border border-border-subtle bg-surface-subtle/50 p-4">
+              <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                What this configures
+              </p>
+              <p className="mt-1.5 text-sm leading-relaxed text-ink-primary">{intro.configures}</p>
+            </div>
+            <div className="rounded-xl border border-border-subtle bg-surface-subtle/50 p-4">
+              <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                How it affects matching
+              </p>
+              <p className="mt-1.5 text-sm leading-relaxed text-ink-primary">
+                {intro.affectsMatching}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {intro.topics.map((topic) => (
+              <Badge key={topic} variant="neutral">
+                {topic}
+              </Badge>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    if (currentQuestion.id === "skills_preset") {
+      const help = WEIGHT_HELP.skillsMinimum;
+      return (
+        <div className="space-y-4">
+          <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-surface-subtle/40 px-3.5 py-2.5 text-xs text-ink-secondary">
+            <span>{help.summary}</span>
+            <InfoPopover
+              label={help.label}
+              details={help.details}
+              example={help.example}
+              align="left"
+            />
+          </div>
+          <PresetSelector
+            name="skills-preset"
+            value={answers.skillsPreset}
+            disabled={disabled}
+            onChange={(next) => updateAnswers({ skillsPreset: next })}
+          />
+        </div>
       );
     }
 
     if (currentQuestion.id === "skills_tuning") {
+      const partialHelp = WEIGHT_HELP.skillPartialCredit;
+      const ratioHelp = WEIGHT_HELP.essentialBonusRatio;
       return (
         <div className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <Field
               htmlFor="iv-skills-strictness"
               label="When a posting lists skills you haven't used yet"
+              hint="Used if you selected I'm not sure yet for the Skills minimum."
             >
               <select
                 id="iv-skills-strictness"
@@ -791,6 +977,15 @@ export function MatchingInterviewSection({
             <Field
               htmlFor="iv-skills-partial"
               label="Credit for partial / transferable skills"
+              labelAction={
+                <InfoPopover
+                  label={partialHelp.label}
+                  details={partialHelp.details}
+                  example={partialHelp.example}
+                  align="right"
+                />
+              }
+              hint={partialHelp.summary}
             >
               <select
                 id="iv-skills-partial"
@@ -813,13 +1008,25 @@ export function MatchingInterviewSection({
 
           <div className="space-y-2 rounded-xl border border-border-subtle bg-surface-subtle/50 p-4">
             <div className="flex items-center justify-between gap-2">
-              <label htmlFor="iv-skills-ratio-slider" className="text-sm font-medium text-ink-primary">
-                Essential-to-bonus skill weight ratio
-              </label>
+              <div className="inline-flex items-center gap-1.5">
+                <label
+                  htmlFor="iv-skills-ratio-slider"
+                  className="text-sm font-medium text-ink-primary"
+                >
+                  Essential-to-bonus skill weight ratio
+                </label>
+                <InfoPopover
+                  label={ratioHelp.label}
+                  details={ratioHelp.details}
+                  example={ratioHelp.example}
+                  align="left"
+                />
+              </div>
               <Badge variant="accent" className="tabular-nums">
                 {formatDecimalValue(answers.skillsRatio)} : 1
               </Badge>
             </div>
+            <p className="text-xs text-ink-secondary">{ratioHelp.summary}</p>
             <input
               id="iv-skills-ratio-slider"
               type="range"
@@ -832,22 +1039,36 @@ export function MatchingInterviewSection({
               disabled={disabled}
               className="w-full cursor-pointer"
             />
-            <p className="text-xs text-ink-muted">
-              Default is 2.0 (essential requirements weigh twice as much as bonus skills).
-            </p>
+            <div className="flex justify-between text-[11px] text-ink-muted">
+              <span>0.5 : 1</span>
+              <span>2.0 : 1 (default)</span>
+              <span>5.0 : 1</span>
+            </div>
           </div>
         </div>
       );
     }
 
     if (currentQuestion.id === "interests_preset") {
+      const help = WEIGHT_HELP.interestsMinimum;
       return (
-        <PresetSelector
-          name="interests-preset"
-          value={answers.interestsPreset}
-          disabled={disabled}
-          onChange={(next) => updateAnswers({ interestsPreset: next })}
-        />
+        <div className="space-y-4">
+          <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-surface-subtle/40 px-3.5 py-2.5 text-xs text-ink-secondary">
+            <span>{help.summary}</span>
+            <InfoPopover
+              label={help.label}
+              details={help.details}
+              example={help.example}
+              align="left"
+            />
+          </div>
+          <PresetSelector
+            name="interests-preset"
+            value={answers.interestsPreset}
+            disabled={disabled}
+            onChange={(next) => updateAnswers({ interestsPreset: next })}
+          />
+        </div>
       );
     }
 
@@ -877,29 +1098,40 @@ export function MatchingInterviewSection({
     if (currentQuestion.id === "interests_dimensions") {
       return (
         <div className="grid gap-4 sm:grid-cols-2">
-          {DIMENSION_CHOICES.map((dim) => (
-            <Field
-              key={dim.key}
-              htmlFor={`iv-dim-${dim.pool}`}
-              label={POOL_META[dim.pool].label}
-              hint={POOL_META[dim.pool].description}
-            >
-              <select
-                id={`iv-dim-${dim.pool}`}
-                value={answers[dim.key]}
-                disabled={disabled}
-                onChange={(event) =>
-                  updateAnswers({ [dim.key]: event.target.value as DimensionImportance })
+          {DIMENSION_CHOICES.map((dim, idx) => {
+            const help = WEIGHT_HELP[dim.helpKey];
+            return (
+              <Field
+                key={dim.key}
+                htmlFor={`iv-dim-${dim.pool}`}
+                label={POOL_META[dim.pool].label}
+                labelAction={
+                  <InfoPopover
+                    label={help.label}
+                    details={help.details}
+                    example={help.example}
+                    align={idx % 2 === 0 ? "left" : "right"}
+                  />
                 }
-                className={inputClassName(false)}
+                hint={help.summary}
               >
-                <option value="high">High priority (weight 1.5)</option>
-                <option value="medium">Standard priority (weight 1.0)</option>
-                <option value="low">Lower priority (weight 0.5)</option>
-                <option value="skip">Do not score this dimension (weight 0.0)</option>
-              </select>
-            </Field>
-          ))}
+                <select
+                  id={`iv-dim-${dim.pool}`}
+                  value={answers[dim.key]}
+                  disabled={disabled}
+                  onChange={(event) =>
+                    updateAnswers({ [dim.key]: event.target.value as DimensionImportance })
+                  }
+                  className={inputClassName(false)}
+                >
+                  <option value="high">High priority (weight 1.5)</option>
+                  <option value="medium">Standard priority (weight 1.0)</option>
+                  <option value="low">Lower priority (weight 0.5)</option>
+                  <option value="skip">Do not score this dimension (weight 0.0)</option>
+                </select>
+              </Field>
+            );
+          })}
         </div>
       );
     }
@@ -918,13 +1150,25 @@ export function MatchingInterviewSection({
     }
 
     if (currentQuestion.id === "practical_preset") {
+      const help = WEIGHT_HELP.practicalFitMinimum;
       return (
-        <PresetSelector
-          name="practical-preset"
-          value={answers.practicalPreset}
-          disabled={disabled}
-          onChange={(next) => updateAnswers({ practicalPreset: next })}
-        />
+        <div className="space-y-4">
+          <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-surface-subtle/40 px-3.5 py-2.5 text-xs text-ink-secondary">
+            <span>{help.summary}</span>
+            <InfoPopover
+              label={help.label}
+              details={help.details}
+              example={help.example}
+              align="left"
+            />
+          </div>
+          <PresetSelector
+            name="practical-preset"
+            value={answers.practicalPreset}
+            disabled={disabled}
+            onChange={(next) => updateAnswers({ practicalPreset: next })}
+          />
+        </div>
       );
     }
 
@@ -1252,9 +1496,25 @@ export function MatchingInterviewSection({
     }
 
     if (currentQuestion.id === "practical_benefits_mode") {
+      const modeHelp = WEIGHT_HELP.benefitsMode;
+      const bonusHelp = WEIGHT_HELP.benefitsMaxBonus;
+      const coreHelp = WEIGHT_HELP.practicalCoreWeight;
+      const benefitsHelp = WEIGHT_HELP.practicalBenefitsWeight;
       return (
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field htmlFor="iv-benefits-mode" label="Benefits mode">
+        <div className="space-y-4">
+          <Field
+            htmlFor="iv-benefits-mode"
+            label="Benefits mode"
+            labelAction={
+              <InfoPopover
+                label={modeHelp.label}
+                details={modeHelp.details}
+                example={modeHelp.example}
+                align="left"
+              />
+            }
+            hint={modeHelp.summary}
+          >
             <select
               id="iv-benefits-mode"
               value={answers.benefitsMode}
@@ -1268,8 +1528,21 @@ export function MatchingInterviewSection({
               <option value="weighted">Weighted — perks share weight with core criteria</option>
             </select>
           </Field>
-          {answers.benefitsMode === "capped_bonus" && (
-            <Field htmlFor="iv-benefits-bonus" label="Max bonus (0.0 to 0.5)">
+
+          {answers.benefitsMode === "capped_bonus" ? (
+            <Field
+              htmlFor="iv-benefits-bonus"
+              label="Max bonus (0.0 to 0.5)"
+              labelAction={
+                <InfoPopover
+                  label={bonusHelp.label}
+                  details={bonusHelp.details}
+                  example={bonusHelp.example}
+                  align="left"
+                />
+              }
+              hint={bonusHelp.summary}
+            >
               <input
                 id="iv-benefits-bonus"
                 type="number"
@@ -1282,6 +1555,61 @@ export function MatchingInterviewSection({
                 className={inputClassName(false, "tabular-nums")}
               />
             </Field>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field
+                htmlFor="iv-practical-core-weight"
+                label="Core practical weight"
+                labelAction={
+                  <InfoPopover
+                    label={coreHelp.label}
+                    details={coreHelp.details}
+                    example={coreHelp.example}
+                    align="left"
+                  />
+                }
+                hint={coreHelp.summary}
+              >
+                <input
+                  id="iv-practical-core-weight"
+                  type="number"
+                  min="0"
+                  max="1000"
+                  step="0.05"
+                  value={answers.practicalCoreWeight}
+                  disabled={disabled}
+                  onChange={(event) => updateAnswers({ practicalCoreWeight: event.target.value })}
+                  className={inputClassName(false, "tabular-nums")}
+                />
+              </Field>
+              <Field
+                htmlFor="iv-practical-benefits-weight"
+                label="Benefits weight"
+                labelAction={
+                  <InfoPopover
+                    label={benefitsHelp.label}
+                    details={benefitsHelp.details}
+                    example={benefitsHelp.example}
+                    align="right"
+                  />
+                }
+                hint={benefitsHelp.summary}
+              >
+                <input
+                  id="iv-practical-benefits-weight"
+                  type="number"
+                  min="0"
+                  max="1000"
+                  step="0.05"
+                  value={answers.practicalBenefitsWeight}
+                  disabled={disabled}
+                  onChange={(event) =>
+                    updateAnswers({ practicalBenefitsWeight: event.target.value })
+                  }
+                  className={inputClassName(false, "tabular-nums")}
+                />
+              </Field>
+            </div>
           )}
         </div>
       );
@@ -1626,7 +1954,7 @@ export function MatchingInterviewSection({
   }
 
   return (
-    <div className="space-y-5">
+    <div ref={interviewContainerRef} className="space-y-5">
       {/* Header & Stepper */}
       <div className="space-y-3 rounded-xl border border-border-subtle bg-surface-card p-4 shadow-xs sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1635,7 +1963,11 @@ export function MatchingInterviewSection({
               {SCOPE_TITLES[activeInterview.scope]}
             </h3>
             <Badge variant="accent" className="tabular-nums">
-              {isReview ? "Review" : `Question ${questionIndex + 1} of ${questions.length - 1}`}
+              {isReview
+                ? "Review"
+                : isIntro
+                  ? "Section intro"
+                  : `Question ${currentQuestionOrdinal} of ${actualQuestions.length}`}
             </Badge>
           </div>
           <span className="tabular-nums text-xs font-medium text-ink-muted">
@@ -1706,12 +2038,16 @@ export function MatchingInterviewSection({
         </nav>
       </div>
 
-      {/* Single Focused Question Card (or wide Review Diff Card) */}
+      {/* Single Focused Question Card (or Section Intro / wide Review Diff Card) */}
       <section
         aria-labelledby="active-interview-question-heading"
         className={[
-          "rounded-xl border border-border-subtle bg-surface-card p-5 shadow-xs sm:p-7",
-          isReview ? "w-full" : "mx-auto w-full max-w-3xl",
+          "rounded-xl border p-5 shadow-xs sm:p-7",
+          isReview
+            ? "w-full border-border-subtle bg-surface-card"
+            : isIntro
+              ? "mx-auto w-full max-w-3xl border-accent-border bg-surface-card"
+              : "mx-auto w-full max-w-3xl border-border-subtle bg-surface-card",
         ].join(" ")}
       >
         <div className="mb-5 space-y-1">
@@ -1772,18 +2108,29 @@ export function MatchingInterviewSection({
           </Button>
         </div>
 
-        <div>
+        <div className="flex items-center gap-3">
           {!isReview ? (
-            <Button
-              variant="primary"
-              disabled={disabled}
-              onClick={() => goToQuestionIndex(questionIndex + 1)}
-            >
-              {questions[questionIndex + 1]?.section === "review"
-                ? "Review suggestions"
-                : "Next"}
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </Button>
+            <>
+              <span className="hidden text-xs text-ink-muted sm:inline">
+                Press{" "}
+                <kbd className="rounded border border-border-strong bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-primary">
+                  Enter
+                </kbd>{" "}
+                to continue
+              </span>
+              <Button
+                variant="primary"
+                disabled={disabled}
+                onClick={() => goToQuestionIndex(questionIndex + 1)}
+              >
+                {isIntro
+                  ? "Start section"
+                  : questions[questionIndex + 1]?.section === "review"
+                    ? "Review suggestions"
+                    : "Next"}
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            </>
           ) : (
             <Button
               variant="primary"

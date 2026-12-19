@@ -21,7 +21,7 @@ export const HYBRID_OFFICE_POLICIES = ["pass", "needs_review"] as const;
 export const VALUE_TYPES = ["qualitative", "numeric_range", "categorical"] as const;
 export const PREFERENCE_STATUSES = ["decided", "unsure"] as const;
 export const PREFERENCE_SOURCES = ["manual", "interview", "posting_followup"] as const;
-export const INTERVIEW_SCOPES = ["full", "skills", "interests", "practical_fit"] as const;
+export const INTERVIEW_SCOPES = ["full", "skills", "interests", "practical_fit", "weights"] as const;
 
 export type ScoringPool = (typeof SCORING_POOLS)[number];
 export type InterestPool = (typeof INTEREST_POOLS)[number];
@@ -1021,7 +1021,318 @@ export function findConflictingSuggestedPreference(
   );
 }
 
-export type InterviewStepId = "skills" | "interests" | "practical_fit" | "review";
+export type InterviewStepId = "interests" | "practical_fit" | "weights" | "skills" | "review";
+export type InterviewSectionId = Exclude<InterviewStepId, "review">;
+export type InterviewQuestionKind = "intro" | "question" | "review";
+
+export const INTERVIEW_SCOPE_LABELS: Record<InterviewScope, string> = {
+  full: "Full setup interview",
+  interests: "Interests",
+  practical_fit: "Practical fit",
+  weights: "Weights & thresholds",
+  skills: "Skills weights",
+};
+
+export interface InterviewSectionIntroMeta {
+  section: InterviewSectionId;
+  title: string;
+  eyebrow: string;
+  configures: string;
+  affectsMatching: string;
+  topics: readonly string[];
+}
+
+export const INTERVIEW_SECTION_INTROS: Record<InterviewSectionId, InterviewSectionIntroMeta> = {
+  interests: {
+    section: "interests",
+    title: "Interests",
+    eyebrow: "Preferences",
+    configures:
+      "What excites you or drains you across daily engineering tasks, role growth, team culture, and product domains.",
+    affectsMatching:
+      "Each answered question saves a preference into its scoring pool and shapes your Interests score. Skipped items stay out of scoring.",
+    topics: ["Day-to-day work", "Role & growth", "Company & team", "Industry"],
+  },
+  practical_fit: {
+    section: "practical_fit",
+    title: "Practical fit",
+    eyebrow: "Preferences",
+    configures:
+      "Your real-world job terms: base salary range, remote/hybrid setup, commute, working languages, contract type, seniority, travel, and perks.",
+    affectsMatching:
+      "Saves your core practical and benefits criteria. Numeric targets like salary and commute score smoothly from 1.0 at target down to 0.0 at your cutoff.",
+    topics: ["Salary & commute", "Remote / hybrid", "Languages & contract", "Perks & benefits"],
+  },
+  weights: {
+    section: "weights",
+    title: "Weights & thresholds",
+    eyebrow: "Scoring rules",
+    configures:
+      "Passing minimums for Skills, Interests, and Practical fit, essential-vs-bonus skill balance, partial skill credit, interest dimension weights, and benefits mode.",
+    affectsMatching:
+      "Sets the score bar a posting must clear to qualify automatically and controls how strongly each dimension pulls the final score.",
+    topics: ["Category minimums", "Essential vs. bonus ratio", "Dimension weights", "Benefits mode"],
+  },
+  skills: {
+    section: "skills",
+    title: "Skills weights & threshold",
+    eyebrow: "Scoring rules",
+    configures:
+      "Your Skills passing threshold, essential-to-bonus skill weight ratio, and partial credit for transferable skills.",
+    affectsMatching:
+      "Controls how strictly employer skill requirements are scored against your confirmed Career profile facts.",
+    topics: ["Skills minimum", "Essential vs. bonus ratio", "Partial skill credit"],
+  },
+};
+
+export type WeightHelpKey =
+  | "skillsMinimum"
+  | "interestsMinimum"
+  | "practicalFitMinimum"
+  | "essentialBonusRatio"
+  | "essentialSkillWeight"
+  | "bonusSkillWeight"
+  | "skillFullCredit"
+  | "skillPartialCredit"
+  | "skillGapCredit"
+  | "interestDayToDayWeight"
+  | "interestRoleWeight"
+  | "interestCompanyAndTeamWeight"
+  | "interestIndustryWeight"
+  | "interestClearFitRating"
+  | "interestPartialFitRating"
+  | "interestMismatchRating"
+  | "benefitsMode"
+  | "benefitsMaxBonus"
+  | "practicalCoreWeight"
+  | "practicalBenefitsWeight";
+
+export interface WeightHelpContent {
+  label: string;
+  summary: string;
+  details: string;
+  example: string;
+}
+
+export const WEIGHT_HELP: Record<WeightHelpKey, WeightHelpContent> = {
+  skillsMinimum: {
+    label: "Skills minimum",
+    summary: "Minimum skills score (0.0–1.0) required to qualify automatically.",
+    details:
+      "Postings scoring below this cutoff on Skills move to Needs review when other categories pass, or Below minimums when multiple categories fall short.",
+    example:
+      "At 0.70, a 0.75 skills score passes automatically; raising the minimum to 0.80 moves that same 0.75 role to Needs review.",
+  },
+  interestsMinimum: {
+    label: "Interests minimum",
+    summary: "Minimum interests score (0.0–1.0) required to qualify automatically.",
+    details:
+      "Compared against the weighted average of your active interest dimensions. Skipped automatically if no interest dimension is active.",
+    example:
+      "Use 0.50 (Open to a stretch) to explore broader roles, or 0.85 (Close match) to qualify only your favorite work.",
+  },
+  practicalFitMinimum: {
+    label: "Practical fit minimum",
+    summary: "Minimum practical fit score (0.0–1.0) required to qualify automatically.",
+    details:
+      "Applies to your active core practical terms (salary, work arrangement, commute, languages, contract, seniority, travel) plus benefits.",
+    example:
+      "At 0.70, strong salary and remote fit can offset a minor travel mismatch; at 0.85, nearly all practical targets must align.",
+  },
+  essentialBonusRatio: {
+    label: "Essential vs. bonus ratio",
+    summary: "Sets how many times more an essential skill counts than a bonus skill.",
+    details:
+      "Scales Essential skill weight relative to Bonus skill weight. Higher ratios concentrate your skills score on must-have requirements.",
+    example:
+      "At 2.0 : 1, meeting 1 essential and missing 1 bonus gives 2 / 3 = 0.67. Raising to 3.0 : 1 lifts that same posting to 3 / 4 = 0.75.",
+  },
+  essentialSkillWeight: {
+    label: "Essential skill weight",
+    summary: "Points each required (must-have) skill contributes to the skills score.",
+    details:
+      "Each essential requirement in a posting adds this weight to the denominator; earned points depend on full, partial, or gap credit.",
+    example:
+      "With essential at 2.0 and bonus at 1.0, meeting 2 of 2 essentials and missing 1 bonus earns 4.0 / 5.0 = 0.80.",
+  },
+  bonusSkillWeight: {
+    label: "Bonus skill weight",
+    summary: "Points each optional (nice-to-have) skill contributes to the skills score.",
+    details:
+      "Controls how much listed bonus skills lift or lower your skills score. Set to 0 to score only essential requirements.",
+    example:
+      "Lowering bonus weight from 1.0 to 0.5 means missing a bonus tool barely affects a role where you meet every essential skill.",
+  },
+  skillFullCredit: {
+    label: "Full match credit",
+    summary: "Share of a skill's weight earned when confirmed facts fully meet it.",
+    details:
+      "Multiplied by a skill's weight when your approved profile clearly demonstrates the requirement. Usually kept at 1.0 (100%).",
+    example:
+      "For a 2.0-weight essential skill, a 1.0 full credit awards the full 2.0 points.",
+  },
+  skillPartialCredit: {
+    label: "Partial match credit",
+    summary: "Share of a skill's weight earned for adjacent or partial experience.",
+    details:
+      "Rewards transferable or shorter experience instead of counting it as a full gap. Must stay between full credit and clear gap credit.",
+    example:
+      "At 0.50, partial match on a 2.0 essential skill earns 1.0 point; at 0.70 (generous), it earns 1.4 points.",
+  },
+  skillGapCredit: {
+    label: "Clear gap credit",
+    summary: "Share of a skill's weight earned when you have no confirmed experience.",
+    details:
+      "Normally 0.0 so unconfirmed requirements earn zero points. Raising it slightly softens the penalty for unfamiliar skills.",
+    example:
+      "At 0.0, missing an essential requirement earns 0 out of 2.0 possible points.",
+  },
+  interestDayToDayWeight: {
+    label: "Day-to-day weight",
+    summary: "How strongly daily tasks, workflows, and tools pull the Interests score.",
+    details:
+      "Multiplies the Day-to-day work pool in the weighted average of the 4 interest dimensions. Set to 0 to exclude this dimension.",
+    example:
+      "At 1.5 with the other three dimensions at 1.0, Day-to-day accounts for 1.5 / 4.5 = 33% of your Interests score.",
+  },
+  interestRoleWeight: {
+    label: "Role weight",
+    summary: "How strongly target role, scope, and career growth pull the Interests score.",
+    details:
+      "Weighs role-level preferences (full-stack scope, progression, on-call avoidance) against the other interest pools. Set to 0 to exclude.",
+    example:
+      "Setting Role to 1.5 and Industry to 0.5 makes role growth count 3× as much as the company's sector.",
+  },
+  interestCompanyAndTeamWeight: {
+    label: "Company & team weight",
+    summary: "How strongly mentorship, code reviews, and team setup pull Interests.",
+    details:
+      "Controls how much onboarding, peer reviews, solo-dev avoidance, and product-vs-consultancy preferences affect Interests. Set 0 to exclude.",
+    example:
+      "Raising Company & team to 1.5 pushes teams with structured mentorship and code reviews higher in your matches.",
+  },
+  interestIndustryWeight: {
+    label: "Industry weight",
+    summary: "How strongly the product domain and sector pull the Interests score.",
+    details:
+      "Controls how much sector preferences (e.g., healthcare, devtools, avoided industries) affect Interests. Set 0 if sector does not matter.",
+    example:
+      "Lowering Industry to 0.5 lets great engineering teams still qualify even when the business domain is unfamiliar.",
+  },
+  interestClearFitRating: {
+    label: "Clear fit rating",
+    summary: "Base score (0.0–1.0) when a posting clearly aligns with an interest.",
+    details:
+      "Assigned to a qualitative interest criterion when posting evidence strongly supports your preferred direction. Default is 1.0.",
+    example:
+      "If you strongly prefer peer code reviews and the posting highlights PR reviews, that criterion receives 1.0.",
+  },
+  interestPartialFitRating: {
+    label: "Partial fit rating",
+    summary: "Base score (0.0–1.0) when a posting only partly matches an interest.",
+    details:
+      "Used when posting details mix preferred and non-preferred elements for a criterion. Default is 0.5.",
+    example:
+      "A role splitting time evenly between new features and legacy upkeep scores 0.50 on a greenfield preference.",
+  },
+  interestMismatchRating: {
+    label: "Clear mismatch rating",
+    summary: "Base score (0.0–1.0) when a posting conflicts with an interest.",
+    details:
+      "Used when posting evidence contradicts a preferred criterion or includes an avoided one. Default is 0.0.",
+    example:
+      "If you prefer to avoid on-call duty and the role requires weekend incident rotation, that criterion receives 0.0.",
+  },
+  benefitsMode: {
+    label: "Benefits mode",
+    summary: "Choose whether perks add an optional bonus or share core practical weight.",
+    details:
+      "Capped bonus only adds upside when perks are mentioned (unmentioned perks never trigger Needs review). Weighted mode blends benefits directly with core practical terms.",
+    example:
+      "In Capped bonus (max 0.10), a 0.70 core score with great perks becomes 0.80; if no perks are listed, it stays 0.70.",
+  },
+  benefitsMaxBonus: {
+    label: "Benefits max bonus",
+    summary: "Maximum boost (0.0–0.5) perks can add on top of core practical fit.",
+    details:
+      "Used in Capped bonus mode: practical = min(1.0, core + benefits_score × max_bonus). Higher caps let strong perks lift borderline roles.",
+    example:
+      "With max bonus 0.10 and a 0.80 benefits score, perks add +0.08 to your core practical score (capped at 1.0).",
+  },
+  practicalCoreWeight: {
+    label: "Core practical weight",
+    summary: "Weight of salary, remote/hybrid, commute, and contract in Weighted mode.",
+    details:
+      "Used only when Benefits mode is Weighted. Balances core practical criteria against Benefits weight in the weighted average.",
+    example:
+      "At Core 1.0 and Benefits 0.25, core practical criteria carry 80% of Practical fit and perks carry 20%.",
+  },
+  practicalBenefitsWeight: {
+    label: "Benefits weight",
+    summary: "Weight of employment perks relative to core criteria in Weighted mode.",
+    details:
+      "Used only when Benefits mode is Weighted. Set to 0 to keep perks out of Practical fit even in weighted mode.",
+    example:
+      "Raising Benefits weight from 0.25 to 0.50 (with Core 1.0) raises perks from 20% to 33% of Practical fit.",
+  },
+};
+
+export interface EnterKeyAdvanceCheck {
+  key: string;
+  shiftKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  metaKey: boolean;
+  isComposing: boolean;
+  defaultPrevented: boolean;
+  disabled: boolean;
+  isReview: boolean;
+  targetTagName: string | null;
+  targetRole: string | null;
+  targetInputType: string | null;
+  isContentEditable: boolean;
+  insideActionElement: boolean;
+  insideInterviewOrBody: boolean;
+}
+
+/** Returns true when pressing Enter during the guided interview should advance to the next step. */
+export function shouldAdvanceInterviewOnEnter(check: EnterKeyAdvanceCheck): boolean {
+  if (
+    check.key !== "Enter" ||
+    check.shiftKey ||
+    check.ctrlKey ||
+    check.altKey ||
+    check.metaKey ||
+    check.isComposing ||
+    check.defaultPrevented ||
+    check.disabled ||
+    check.isReview ||
+    !check.insideInterviewOrBody ||
+    check.isContentEditable ||
+    check.insideActionElement
+  ) {
+    return false;
+  }
+
+  const tag = check.targetTagName?.toUpperCase() ?? "";
+  if (tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON" || tag === "A") {
+    return false;
+  }
+
+  const role = check.targetRole?.toLowerCase() ?? "";
+  if (role === "button" || role === "link" || role === "listbox" || role === "combobox" || role === "option") {
+    return false;
+  }
+
+  if (tag === "INPUT") {
+    const inputType = check.targetInputType?.toLowerCase() ?? "text";
+    if (inputType === "button" || inputType === "submit" || inputType === "reset" || inputType === "checkbox") {
+      return false;
+    }
+  }
+
+  return true;
+}
 export type InterviewScaleAnswer = "unanswered" | "unsure" | "1" | "0.5" | "0" | "-0.5" | "-1";
 export type InterviewPresetAnswer = FitPresetKey | "unsure";
 export type DimensionImportance = "high" | "medium" | "low" | "skip";
@@ -1252,6 +1563,8 @@ export interface InterviewAnswers {
   travelScale: InterviewScaleAnswer;
   benefitsMode: BenefitsMode;
   benefitsMaxBonus: string;
+  practicalCoreWeight: string;
+  practicalBenefitsWeight: string;
 
   scaleResponses: Record<string, InterviewScaleAnswer>;
 }
@@ -1296,12 +1609,14 @@ export function getStepsForScope(scope: InterviewScope): InterviewStepId[] {
   if (scope === "skills") return ["skills", "review"];
   if (scope === "interests") return ["interests", "review"];
   if (scope === "practical_fit") return ["practical_fit", "review"];
-  return ["skills", "interests", "practical_fit", "review"];
+  if (scope === "weights") return ["weights", "review"];
+  return ["interests", "practical_fit", "weights", "review"];
 }
 
 export interface InterviewQuestionDescriptor {
   id: string;
   section: InterviewStepId;
+  kind: InterviewQuestionKind;
   title: string;
   subtitle?: string;
 }
@@ -1314,49 +1629,19 @@ export function getInterviewQuestions(
   const questions: InterviewQuestionDescriptor[] = [];
   const steps = getStepsForScope(scope);
 
-  if (steps.includes("skills")) {
-    questions.push({
-      id: "skills_preset",
-      section: "skills",
-      title: "Skills match threshold",
-      subtitle: "How closely should a job's skills match your approved profile to qualify automatically?",
-    });
-    questions.push({
-      id: "skills_tuning",
-      section: "skills",
-      title:
-        answers.skillsPreset === "unsure"
-          ? "Clarify skills threshold & weights"
-          : "Essential vs. bonus skill weights",
-      subtitle: "Fine-tune partial credit and how heavily essential requirements weigh compared to bonus skills.",
-    });
-  }
-
   if (steps.includes("interests")) {
     questions.push({
-      id: "interests_preset",
+      id: "intro:interests",
       section: "interests",
-      title: "Interests match threshold",
-      subtitle: "How closely should a role align with your day-to-day, role, team, and industry interests?",
-    });
-    if (answers.interestsPreset === "unsure") {
-      questions.push({
-        id: "interests_unsure_followup",
-        section: "interests",
-        title: "Selectivity for Interests",
-        subtitle: "Pick the approach that best matches your current job search.",
-      });
-    }
-    questions.push({
-      id: "interests_dimensions",
-      section: "interests",
-      title: "Interests dimension priorities",
-      subtitle: "Choose how strongly each of the 4 interest dimensions contributes to the Interests score.",
+      kind: "intro",
+      title: INTERVIEW_SECTION_INTROS.interests.title,
+      subtitle: INTERVIEW_SECTION_INTROS.interests.eyebrow,
     });
     for (const q of INTERVIEW_INTEREST_QUESTIONS) {
       questions.push({
         id: `interest_q:${q.key}`,
         section: "interests",
+        kind: "question",
         title: q.prompt,
         subtitle: POOL_META[q.pool].label,
       });
@@ -1365,80 +1650,176 @@ export function getInterviewQuestions(
 
   if (steps.includes("practical_fit")) {
     questions.push({
-      id: "practical_preset",
+      id: "intro:practical_fit",
       section: "practical_fit",
-      title: "Practical fit threshold",
-      subtitle: "How closely must pay, location, work arrangement, language, and contract terms match?",
+      kind: "intro",
+      title: INTERVIEW_SECTION_INTROS.practical_fit.title,
+      subtitle: INTERVIEW_SECTION_INTROS.practical_fit.eyebrow,
     });
-    if (answers.practicalPreset === "unsure") {
-      questions.push({
-        id: "practical_unsure_followup",
-        section: "practical_fit",
-        title: "Practical flexibility",
-        subtitle: "Help us suggest a starting minimum for Practical fit.",
-      });
-    }
     questions.push({
       id: "practical_salary",
       section: "practical_fit",
+      kind: "question",
       title: "Base salary target",
       subtitle: "How important is meeting your target compensation?",
     });
     questions.push({
       id: "practical_work_arrangement",
       section: "practical_fit",
+      kind: "question",
       title: "Work arrangement",
       subtitle: "Choose your preference for remote, hybrid, or on-site work.",
     });
     questions.push({
       id: "practical_commute",
       section: "practical_fit",
+      kind: "question",
       title: "Location & commute time",
       subtitle: "How important is keeping your commute short?",
     });
     questions.push({
       id: "practical_languages",
       section: "practical_fit",
+      kind: "question",
       title: "Working languages",
       subtitle: "How important is matching your preferred team language(s)?",
     });
     questions.push({
       id: "practical_contract",
       section: "practical_fit",
+      kind: "question",
       title: "Contract type",
       subtitle: "Permanent role preference vs. open to fixed-term contracts.",
     });
     questions.push({
       id: "practical_seniority",
       section: "practical_fit",
+      kind: "question",
       title: "Target seniority",
       subtitle: "Which role seniority levels are you targeting?",
     });
     questions.push({
       id: "practical_travel",
       section: "practical_fit",
+      kind: "question",
       title: "Business travel",
       subtitle: "Do you prefer roles with minimal work travel?",
-    });
-    questions.push({
-      id: "practical_benefits_mode",
-      section: "practical_fit",
-      title: "Benefits & perks scoring mode",
-      subtitle: "Choose whether perks act as a capped bonus or share weight with core practical criteria.",
     });
     for (const q of INTERVIEW_BENEFIT_QUESTIONS) {
       questions.push({
         id: `benefit_q:${q.key}`,
         section: "practical_fit",
+        kind: "question",
         title: q.prompt,
         subtitle: "Benefits & perks",
       });
     }
   }
 
+  if (steps.includes("weights")) {
+    questions.push({
+      id: "intro:weights",
+      section: "weights",
+      kind: "intro",
+      title: INTERVIEW_SECTION_INTROS.weights.title,
+      subtitle: INTERVIEW_SECTION_INTROS.weights.eyebrow,
+    });
+    questions.push({
+      id: "skills_preset",
+      section: "weights",
+      kind: "question",
+      title: "Skills match threshold",
+      subtitle: "How closely should a job's skills match your approved profile to qualify automatically?",
+    });
+    questions.push({
+      id: "skills_tuning",
+      section: "weights",
+      kind: "question",
+      title:
+        answers.skillsPreset === "unsure"
+          ? "Clarify skills threshold & weights"
+          : "Essential vs. bonus skill weights",
+      subtitle: "Fine-tune partial credit and how heavily essential requirements weigh compared to bonus skills.",
+    });
+    questions.push({
+      id: "interests_preset",
+      section: "weights",
+      kind: "question",
+      title: "Interests match threshold",
+      subtitle: "How closely should a role align with your day-to-day, role, team, and industry interests?",
+    });
+    if (answers.interestsPreset === "unsure") {
+      questions.push({
+        id: "interests_unsure_followup",
+        section: "weights",
+        kind: "question",
+        title: "Selectivity for Interests",
+        subtitle: "Pick the approach that best matches your current job search.",
+      });
+    }
+    questions.push({
+      id: "interests_dimensions",
+      section: "weights",
+      kind: "question",
+      title: "Interests dimension weights",
+      subtitle: "Choose how strongly each of the 4 interest dimensions contributes to the Interests score.",
+    });
+    questions.push({
+      id: "practical_preset",
+      section: "weights",
+      kind: "question",
+      title: "Practical fit threshold",
+      subtitle: "How closely must pay, location, work arrangement, language, and contract terms match?",
+    });
+    if (answers.practicalPreset === "unsure") {
+      questions.push({
+        id: "practical_unsure_followup",
+        section: "weights",
+        kind: "question",
+        title: "Practical flexibility",
+        subtitle: "Help us suggest a starting minimum for Practical fit.",
+      });
+    }
+    questions.push({
+      id: "practical_benefits_mode",
+      section: "weights",
+      kind: "question",
+      title: "Benefits & perks scoring mode",
+      subtitle: "Choose whether perks act as a capped bonus or share weight with core practical criteria.",
+    });
+  }
+
+  if (steps.includes("skills")) {
+    questions.push({
+      id: "intro:skills",
+      section: "skills",
+      kind: "intro",
+      title: INTERVIEW_SECTION_INTROS.skills.title,
+      subtitle: INTERVIEW_SECTION_INTROS.skills.eyebrow,
+    });
+    questions.push({
+      id: "skills_preset",
+      section: "skills",
+      kind: "question",
+      title: "Skills match threshold",
+      subtitle: "How closely should a job's skills match your approved profile to qualify automatically?",
+    });
+    questions.push({
+      id: "skills_tuning",
+      section: "skills",
+      kind: "question",
+      title:
+        answers.skillsPreset === "unsure"
+          ? "Clarify skills threshold & weights"
+          : "Essential vs. bonus skill weights",
+      subtitle: "Fine-tune partial credit and how heavily essential requirements weigh compared to bonus skills.",
+    });
+  }
+
   questions.push({
     id: "review",
     section: "review",
+    kind: "review",
     title: "Review & confirm suggestions",
     subtitle: "Compare every suggested change against your current saved settings before applying.",
   });
@@ -1503,6 +1884,8 @@ export function createInitialInterviewAnswers(_scope: InterviewScope): Interview
     travelScale: "unanswered",
     benefitsMode: "capped_bonus",
     benefitsMaxBonus: "0.1",
+    practicalCoreWeight: "1",
+    practicalBenefitsWeight: "0.25",
 
     scaleResponses,
   };
@@ -1612,11 +1995,12 @@ export function buildInterviewSuggestions(
   const explanations: Partial<Record<MatchingSettingsEditableField, string>> = {};
   const suggestedPreferences: SuggestedPreferenceItem[] = [];
 
-  const includeSkills = scope === "full" || scope === "skills";
-  const includeInterests = scope === "full" || scope === "interests";
-  const includePractical = scope === "full" || scope === "practical_fit";
+  const includeWeights = scope === "full" || scope === "weights";
+  const includeSkillsSettings = includeWeights || scope === "skills";
+  const includeInterestsPreferences = scope === "full" || scope === "interests";
+  const includePracticalPreferences = scope === "full" || scope === "practical_fit";
 
-  if (includeSkills) {
+  if (includeSkillsSettings) {
     const strictnessMap: Record<SkillsStrictnessFollowup, "flexible" | "balanced" | "strict"> = {
       flexible: "flexible",
       balanced: "balanced",
@@ -1649,18 +2033,21 @@ export function buildInterviewSuggestions(
           : "Standard half credit (0.5) for partially matched skills.";
   }
 
-  if (includeInterests) {
-    const opennessMap: Record<InterviewAnswers["interestsFollowupOpenness"], "flexible" | "balanced" | "strict"> = {
+  if (includeWeights) {
+    const interestsOpennessMap: Record<
+      InterviewAnswers["interestsFollowupOpenness"],
+      "flexible" | "balanced" | "strict"
+    > = {
       broad: "flexible",
       balanced: "balanced",
       focused: "strict",
     };
-    const minChoice = resolveMinimumFromPreset(
+    const interestsMinChoice = resolveMinimumFromPreset(
       answers.interestsPreset,
-      opennessMap[answers.interestsFollowupOpenness],
+      interestsOpennessMap[answers.interestsFollowupOpenness],
     );
-    suggestedSettings.interestsMinimum = minChoice.minimum;
-    explanations.interestsMinimum = minChoice.explanation;
+    suggestedSettings.interestsMinimum = interestsMinChoice.minimum;
+    explanations.interestsMinimum = interestsMinChoice.explanation;
 
     suggestedSettings.interestDayToDayWeight = importanceToWeight(answers.dimensionDayToDay);
     explanations.interestDayToDayWeight = `Day-to-day importance set to ${answers.dimensionDayToDay}.`;
@@ -1674,6 +2061,62 @@ export function buildInterviewSuggestions(
     suggestedSettings.interestIndustryWeight = importanceToWeight(answers.dimensionIndustry);
     explanations.interestIndustryWeight = `Industry importance set to ${answers.dimensionIndustry}.`;
 
+    const practicalOpennessMap: Record<
+      InterviewAnswers["practicalFollowupOpenness"],
+      "flexible" | "balanced" | "strict"
+    > = {
+      flexible: "flexible",
+      balanced: "balanced",
+      strict: "strict",
+    };
+    const practicalMinChoice = resolveMinimumFromPreset(
+      answers.practicalPreset,
+      practicalOpennessMap[answers.practicalFollowupOpenness],
+    );
+    suggestedSettings.practicalFitMinimum = practicalMinChoice.minimum;
+    explanations.practicalFitMinimum = practicalMinChoice.explanation;
+
+    suggestedSettings.benefitsMode = answers.benefitsMode;
+    explanations.benefitsMode =
+      answers.benefitsMode === "capped_bonus"
+        ? "Perks add an optional bonus on top of core practical fit."
+        : "Perks are weighted directly alongside core practical criteria.";
+
+    const parsedBonus = parseDecimalInput(answers.benefitsMaxBonus, {
+      min: 0,
+      max: 0.5,
+      fieldLabel: "Benefits max bonus",
+    });
+    suggestedSettings.benefitsMaxBonus = parsedBonus.ok
+      ? parsedBonus.value
+      : currentSettings.benefitsMaxBonus;
+    explanations.benefitsMaxBonus = "Maximum boost perks can add in capped-bonus mode.";
+
+    if (answers.benefitsMode === "weighted") {
+      const parsedCore = parseDecimalInput(answers.practicalCoreWeight, {
+        min: 0,
+        max: 1000,
+        fieldLabel: "Core practical weight",
+      });
+      const parsedBenefits = parseDecimalInput(answers.practicalBenefitsWeight, {
+        min: 0,
+        max: 1000,
+        fieldLabel: "Benefits sub-dimension weight",
+      });
+      suggestedSettings.practicalCoreWeight = parsedCore.ok
+        ? parsedCore.value
+        : currentSettings.practicalCoreWeight;
+      explanations.practicalCoreWeight =
+        "Weight of core practical criteria (salary, remote, commute, contract) in weighted mode.";
+      suggestedSettings.practicalBenefitsWeight = parsedBenefits.ok
+        ? parsedBenefits.value
+        : currentSettings.practicalBenefitsWeight;
+      explanations.practicalBenefitsWeight =
+        "Weight of employment benefits relative to core practical criteria in weighted mode.";
+    }
+  }
+
+  if (includeInterestsPreferences) {
     for (const q of INTERVIEW_INTEREST_QUESTIONS) {
       const parsed = parseScaleAnswer(answers.scaleResponses[q.key] ?? "unanswered");
       if (!parsed) continue;
@@ -1702,35 +2145,7 @@ export function buildInterviewSuggestions(
     }
   }
 
-  if (includePractical) {
-    const opennessMap: Record<InterviewAnswers["practicalFollowupOpenness"], "flexible" | "balanced" | "strict"> = {
-      flexible: "flexible",
-      balanced: "balanced",
-      strict: "strict",
-    };
-    const minChoice = resolveMinimumFromPreset(
-      answers.practicalPreset,
-      opennessMap[answers.practicalFollowupOpenness],
-    );
-    suggestedSettings.practicalFitMinimum = minChoice.minimum;
-    explanations.practicalFitMinimum = minChoice.explanation;
-
-    suggestedSettings.benefitsMode = answers.benefitsMode;
-    explanations.benefitsMode =
-      answers.benefitsMode === "capped_bonus"
-        ? "Perks add an optional bonus on top of core practical fit."
-        : "Perks are weighted directly alongside core practical criteria.";
-
-    const parsedBonus = parseDecimalInput(answers.benefitsMaxBonus, {
-      min: 0,
-      max: 0.5,
-      fieldLabel: "Benefits max bonus",
-    });
-    suggestedSettings.benefitsMaxBonus = parsedBonus.ok
-      ? parsedBonus.value
-      : currentSettings.benefitsMaxBonus;
-    explanations.benefitsMaxBonus = "Maximum boost perks can add in capped-bonus mode.";
-
+  if (includePracticalPreferences) {
     if (answers.workArrangementChoice === "onsite_preferred") {
       suggestedSettings.unclearHybridOfficePolicy = answers.unclearHybridOfficePolicy;
       explanations.unclearHybridOfficePolicy =
@@ -2263,6 +2678,8 @@ export function toInterviewDraftBody(
     travelScale: answers.travelScale,
     benefitsMode: answers.benefitsMode,
     benefitsMaxBonus: sanitizeSingleLineText(answers.benefitsMaxBonus),
+    practicalCoreWeight: sanitizeSingleLineText(answers.practicalCoreWeight),
+    practicalBenefitsWeight: sanitizeSingleLineText(answers.practicalBenefitsWeight),
     scaleResponses: sanitizedScales,
   };
   if (typeof currentQuestionId === "string" && currentQuestionId.trim() !== "") {
@@ -2379,6 +2796,8 @@ export function fromInterviewDraftPayload(payload: InterviewDraftPayload): {
     travelScale: readEnum("travelScale", scaleChoices, base.travelScale),
     benefitsMode: readEnum("benefitsMode", BENEFITS_MODES, base.benefitsMode),
     benefitsMaxBonus: readStr("benefitsMaxBonus", base.benefitsMaxBonus),
+    practicalCoreWeight: readStr("practicalCoreWeight", base.practicalCoreWeight),
+    practicalBenefitsWeight: readStr("practicalBenefitsWeight", base.practicalBenefitsWeight),
     scaleResponses: mergedScales,
   };
 

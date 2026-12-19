@@ -13,6 +13,7 @@ import { MatchingPreferencesSection } from "./MatchingPreferencesSection.tsx";
 import { MatchingSettingsSection } from "./MatchingSettingsSection.tsx";
 import {
   INTEREST_POOLS,
+  INTERVIEW_SCOPE_LABELS,
   createDefaultMatchingSettings,
   createInitialInterviewAnswers,
   fromInterviewDraftPayload,
@@ -118,15 +119,23 @@ export function MatchingWorkspace({
     const restored = fromInterviewDraftPayload(interviewDraft);
     const questions = getInterviewQuestions(restored.scope, restored.answers);
     const index = questions.findIndex((q) => q.id === restored.currentQuestionId);
-    const title = index >= 0 ? questions[index].title : String(restored.currentStep).replace("_", " ");
+    const matched = index >= 0 ? questions[index] : undefined;
+    const actualQuestions = questions.filter((q) => q.kind === "question");
+    const questionOrdinal =
+      matched && matched.kind === "question"
+        ? actualQuestions.findIndex((q) => q.id === matched.id) + 1
+        : -1;
+    const title = matched ? matched.title : String(restored.currentStep).replace("_", " ");
     return {
-      scope: restored.scope.replace("_", " "),
+      scope: INTERVIEW_SCOPE_LABELS[restored.scope],
       position:
         restored.currentStep === "review"
           ? "Review"
-          : index >= 0
-            ? `Question ${index + 1} of ${questions.length - 1}`
-            : restored.currentStep,
+          : matched?.kind === "intro"
+            ? "Section intro"
+            : questionOrdinal > 0
+              ? `Question ${questionOrdinal} of ${actualQuestions.length}`
+              : restored.currentStep,
       title,
       updatedAt: new Date(interviewDraft.updatedAt).toLocaleString(),
     };
@@ -307,7 +316,7 @@ export function MatchingWorkspace({
                 </>
               }
             >
-              <span className="capitalize">{savedDraftLabel.scope}</span> ·{" "}
+              <span>{savedDraftLabel.scope}</span> ·{" "}
               {savedDraftLabel.position} ({savedDraftLabel.title}) · Saved{" "}
               {savedDraftLabel.updatedAt}
             </AlertBanner>

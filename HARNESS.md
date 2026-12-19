@@ -883,6 +883,9 @@ small PRs.
 | **4 — CV and cover-letter drafting, diff, consistency checks, and export** | **Tier 2** | `documents`, `document_versions`, `document_templates`; explicit **Generate CV / Generate cover letter / Generate both** triggers; EN/FI language handling; CV diff and cross-draft consistency checks; rich-text cover-letter editor, **Copy letter**, preview refresh, and **Download PDF**. |
 | **5 — Application tracking, companies, and replies** | **Tier 2** | `applications`, `application_replies`, `companies`; **Mark as applied** with immutable CV/cover-letter version snapshots (preserving saved contact details and layout) and frozen scores; **Log reply** timeline; company pages and on-demand summaries. |
 
+- **React UI / DOM component tests in CI** *(deferred)*: add rendering/interaction tests for `web/src/*.tsx` components (note: updating `.github/workflows/repository-check.yml` to install/run component test deps is a separate **Tier 1** PR).
+- **Pre-deploy session hardening** *(deferred — **Tier 1** gate before first deployment)*: make the allowed `origin` configurable instead of hardcoded `https://127.0.0.1:3000` in `server/src/local-session.ts`, and prune expired/revoked `sessions` rows.
+
 ### First development issues
 
 1. **Verify the PR review workflow.** Use a small test PR to verify that the

@@ -4,6 +4,7 @@ import { Check, Layers, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { AlertBanner } from "./components/ui/AlertBanner.tsx";
 import { Badge } from "./components/ui/Badge.tsx";
 import { Button } from "./components/ui/Button.tsx";
+import { CollapsibleGroup } from "./components/ui/CollapsibleGroup.tsx";
 import { Drawer } from "./components/ui/Drawer.tsx";
 import { EmptyState } from "./components/ui/EmptyState.tsx";
 import { Field, inputClassName } from "./components/ui/Field.tsx";
@@ -125,6 +126,22 @@ export function ProfileSkillsSection({
       return true;
     });
   }, [skills, filter, searchQuery]);
+
+  const groupedSkills = useMemo(() => {
+    const byCategory = new Map<SkillCategory, ProfileSkill[]>();
+    for (const skill of visibleSkills) {
+      const list = byCategory.get(skill.category);
+      if (list) list.push(skill);
+      else byCategory.set(skill.category, [skill]);
+    }
+    return skillCategories
+      .map((category) => ({
+        category,
+        label: skillCategoryLabels[category],
+        items: byCategory.get(category) ?? [],
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [visibleSkills]);
 
   function openAddDrawer() {
     setEditingId(null);
@@ -436,7 +453,7 @@ export function ProfileSkillsSection({
         </Button>
       </div>
 
-      {/* Skills 2-column grid */}
+      {/* Skills grouped by category */}
       {visibleSkills.length === 0 ? (
         <EmptyState
           icon={<Layers className="h-5 w-5" aria-hidden="true" />}
@@ -456,109 +473,120 @@ export function ProfileSkillsSection({
           }
         />
       ) : (
-        <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {visibleSkills.map((skill) => {
-            const isBusy = busy || busySkillId === skill.id;
-            const linkedFacts = skill.factIds
-              .map((factId) => factById.get(factId))
-              .filter((fact): fact is CareerFact => fact !== undefined);
+        <div className="space-y-4">
+          {groupedSkills.map((group) => (
+            <CollapsibleGroup
+              key={group.category}
+              title={group.label}
+              count={group.items.length}
+              defaultExpanded
+            >
+              <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {group.items.map((skill) => {
+                  const isBusy = busy || busySkillId === skill.id;
+                  const linkedFacts = skill.factIds
+                    .map((factId) => factById.get(factId))
+                    .filter((fact): fact is CareerFact => fact !== undefined);
 
-            return (
-              <li
-                key={skill.id}
-                className={[
-                  "flex flex-col justify-between gap-3 rounded-xl border bg-surface-card p-4 shadow-xs",
-                  skill.confirmed ? "border-border-subtle" : "border-warning-border",
-                ].join(" ")}
-              >
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 space-y-1.5">
-                      <h4 className="text-sm font-semibold text-ink-primary">{skill.name}</h4>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant={skill.confirmed ? "positive" : "warning"}>
-                          {skill.confirmed ? "Confirmed" : "Unconfirmed"}
-                        </Badge>
-                        <Badge variant="neutral">{skillCategoryLabels[skill.category]}</Badge>
-                        <Badge variant="neutral">{profileSourceLabels[skill.source]}</Badge>
+                  return (
+                    <li
+                      key={skill.id}
+                      className={[
+                        "flex flex-col justify-between gap-3 rounded-xl border bg-surface-card p-4 shadow-xs",
+                        skill.confirmed ? "border-border-subtle" : "border-warning-border",
+                      ].join(" ")}
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-1.5">
+                            <h4 className="text-sm font-semibold text-ink-primary">{skill.name}</h4>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge variant={skill.confirmed ? "positive" : "warning"}>
+                                {skill.confirmed ? "Confirmed" : "Unconfirmed"}
+                              </Badge>
+                              <Badge variant="neutral">{skillCategoryLabels[skill.category]}</Badge>
+                              <Badge variant="neutral">{profileSourceLabels[skill.source]}</Badge>
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Edit ${skill.name}`}
+                              title="Edit"
+                              disabled={isBusy}
+                              onClick={() => openEditDrawer(skill)}
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Remove ${skill.name}`}
+                              title="Remove"
+                              disabled={isBusy}
+                              onClick={() => void handleDelete(skill)}
+                              className="text-danger-ink hover:bg-danger-soft"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </Button>
+                          </div>
+                        </div>
+
+                        {skill.proficiency && (
+                          <p className="text-xs text-ink-secondary">
+                            <span className="font-medium text-ink-primary">Proficiency:</span>{" "}
+                            {skill.proficiency}
+                          </p>
+                        )}
+
+                        {skill.notes && (
+                          <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-ink-secondary">
+                            {skill.notes}
+                          </p>
+                        )}
+
+                        {linkedFacts.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            {linkedFacts.map((fact) => (
+                              <Badge key={fact.id} variant="accent">
+                                {fact.title}
+                              </Badge>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                    </div>
 
-                    <div className="flex shrink-0 items-center gap-1">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Edit ${skill.name}`}
-                        title="Edit"
-                        disabled={isBusy}
-                        onClick={() => openEditDrawer(skill)}
-                      >
-                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Remove ${skill.name}`}
-                        title="Remove"
-                        disabled={isBusy}
-                        onClick={() => void handleDelete(skill)}
-                        className="text-danger-ink hover:bg-danger-soft"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </Button>
-                    </div>
-                  </div>
-
-                  {skill.proficiency && (
-                    <p className="text-xs text-ink-secondary">
-                      <span className="font-medium text-ink-primary">Proficiency:</span>{" "}
-                      {skill.proficiency}
-                    </p>
-                  )}
-
-                  {skill.notes && (
-                    <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-ink-secondary">
-                      {skill.notes}
-                    </p>
-                  )}
-
-                  {linkedFacts.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      {linkedFacts.map((fact) => (
-                        <Badge key={fact.id} variant="accent">
-                          {fact.title}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex items-center justify-end border-t border-border-subtle pt-2.5">
-                  {skill.confirmed ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={isBusy}
-                      onClick={() => void handleToggleConfirm(skill)}
-                    >
-                      Unconfirm
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      disabled={isBusy}
-                      onClick={() => void handleToggleConfirm(skill)}
-                    >
-                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                      Confirm
-                    </Button>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                      <div className="flex items-center justify-end border-t border-border-subtle pt-2.5">
+                        {skill.confirmed ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={isBusy}
+                            onClick={() => void handleToggleConfirm(skill)}
+                          >
+                            Unconfirm
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            disabled={isBusy}
+                            onClick={() => void handleToggleConfirm(skill)}
+                          >
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            Confirm
+                          </Button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </CollapsibleGroup>
+          ))}
+        </div>
       )}
 
       {/* Add / Edit Skill Drawer */}

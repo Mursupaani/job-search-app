@@ -33,7 +33,7 @@ import {
 const singleLineControlPattern = /[\u0000-\u001F\u007F]/;
 const multiLineControlPattern = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 const criterionKeyPattern = /^[a-z][a-z0-9_]{0,63}$/;
-const draftScopes = ["full", "skills", "interests", "practical_fit"] as const;
+const draftScopes = ["full", "skills", "interests", "practical_fit", "weights"] as const;
 const preferenceStatuses = ["decided", "unsure"] as const;
 const preferenceSources = ["manual", "interview", "posting_followup"] as const;
 
