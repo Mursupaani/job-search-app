@@ -1139,7 +1139,6 @@ export async function claimAndDispatchById(
       return null;
     }
     await recheckQueuedRequests(pool, {
-      accountId: updated.rows[0].account_id,
       queueStatuses: ["queued_budget"],
     });
     return {
@@ -1172,7 +1171,6 @@ export async function claimAndDispatchById(
       return null;
     }
     await recheckQueuedRequests(pool, {
-      accountId: updated.rows[0].account_id,
       queueStatuses: ["queued_budget"],
     });
     return toPublicMetadata(updated.rows[0]);
@@ -1202,7 +1200,6 @@ export async function claimAndDispatchById(
       return null;
     }
     await recheckQueuedRequests(pool, {
-      accountId: updated.rows[0].account_id,
       queueStatuses: ["queued_budget"],
     });
     return toPublicMetadata(updated.rows[0]);

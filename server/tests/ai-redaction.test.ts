@@ -174,3 +174,31 @@ test("buildCanonicalRedactedPayload produces deterministic SHA-256 hash", () => 
   assert.deepEqual(first.payloadHash, second.payloadHash);
   assert.notDeepEqual(first.payloadHash, changed.payloadHash);
 });
+
+test("redactFreeText never flags partial tokens inside its own [REDACTED_*] placeholders", () => {
+  const trickyProfile = {
+    ...sampleProfile,
+    displayName: "Email Name",
+    facts: [
+      {
+        ...sampleProfile.facts[0],
+        organization: "Phone Link Corp",
+      },
+      {
+        ...sampleProfile.facts[1],
+        title: "Project Address Tracker",
+      },
+    ],
+  };
+  const known = buildKnownRedactionEntities(trickyProfile);
+  const redacted = redactFreeText(
+    "I am Email Name at Phone Link Corp building Project Address Tracker.",
+    known,
+    [],
+  );
+  assert.equal(redacted.redactedText.includes("Email Name"), false);
+  assert.equal(redacted.redactedText.includes("Phone Link Corp"), false);
+  assert.equal(redacted.redactedText.includes("Project Address Tracker"), false);
+  assert.deepEqual(redacted.uncertainSpans, []);
+  assert.equal(redacted.needsCleanExcerpt, false);
+});

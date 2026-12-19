@@ -603,6 +603,7 @@ export async function handleAdminAiRequest(
              WHERE id = 1`,
             [envelope.ciphertext, envelope.iv, envelope.tag],
           );
+          await recheckQueuedRequests(db, { queueStatuses: ["queued_pricing"] });
           return { status: 200, body: { appStatus: await getAppAiStatus(db) } };
         }
 
@@ -664,7 +665,12 @@ export async function handleAdminAiRequest(
       // PUT /api/admin/ai/models/:modelId and DELETE /api/admin/ai/models/:modelId
       const modelMatch = /^\/api\/admin\/ai\/models\/([^/]+)$/.exec(path);
       if (modelMatch) {
-        const modelId = decodeURIComponent(modelMatch[1]);
+        let modelId: string;
+        try {
+          modelId = decodeURIComponent(modelMatch[1]);
+        } catch {
+          return { status: 400, body: { error: "Invalid model ID." } };
+        }
         if (!MODEL_ID_PATTERN.test(modelId)) {
           return { status: 400, body: { error: "Invalid model ID." } };
         }

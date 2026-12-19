@@ -743,9 +743,26 @@ export function AiSettingsWorkspace({
                         </div>
                       </div>
                     ) : (
-                      <pre className="max-h-72 overflow-auto rounded-lg border border-border-subtle bg-surface-subtle p-3.5 text-xs whitespace-pre-wrap text-ink-primary">
-                        {activeRequest.redactedPreview.promptText}
-                      </pre>
+                      <div className="space-y-2 rounded-lg border border-border-subtle bg-surface-subtle p-3.5 text-xs text-ink-primary">
+                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-ink-muted">
+                          <span>Model: {activeRequest.redactedPreview.modelId}</span>
+                          <span>Max output tokens: {activeRequest.redactedPreview.maxOutputTokens}</span>
+                        </div>
+                        {activeRequest.redactedPreview.systemInstruction && (
+                          <div>
+                            <p className="font-medium text-ink-secondary">System instruction</p>
+                            <pre className="mt-0.5 whitespace-pre-wrap font-mono">
+                              {activeRequest.redactedPreview.systemInstruction}
+                            </pre>
+                          </div>
+                        )}
+                        <div>
+                          <p className="font-medium text-ink-secondary">Prompt</p>
+                          <pre className="mt-0.5 max-h-72 overflow-auto whitespace-pre-wrap font-mono">
+                            {activeRequest.redactedPreview.promptText}
+                          </pre>
+                        </div>
+                      </div>
                     )}
 
                     {activeRequest.status === "awaiting_confirm" && !confirmNonce && (
@@ -790,7 +807,9 @@ export function AiSettingsWorkspace({
 
               {activeRequest.status.startsWith("queued_") && (
                 <AlertBanner variant="warning">
-                  Queued ({activeRequest.blockReason ?? activeRequest.status}). Raise the limit, configure pricing/rate, or wait for monthly reset.
+                  {activeRequest.blockReason === "missing_exchange_rate"
+                    ? "Waiting for an exchange rate — EUR-capped requests pause until an ECB USD/EUR rate is cached."
+                    : `Queued (${activeRequest.blockReason ?? activeRequest.status}). Raise the limit, configure pricing/rate, or wait for monthly reset.`}
                 </AlertBanner>
               )}
 

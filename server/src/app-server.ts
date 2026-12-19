@@ -94,6 +94,7 @@ if (import.meta.main) {
   void runStartupMaintenance();
   const maintenanceTimer = setInterval(() => {
     const pool = getPool();
+    void recoverStaleDispatchingRequests(pool, false).catch(() => undefined);
     void pruneExpiredAiRequests(pool).catch(() => undefined);
     void refreshEcbRateIfStale(pool).catch(() => undefined);
   }, 60 * 60 * 1000);

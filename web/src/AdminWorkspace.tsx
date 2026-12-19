@@ -175,6 +175,7 @@ export function AdminWorkspace({ onSessionExpired }: AdminWorkspaceProps) {
         (a) =>
           `- ${a.username ?? `account-${a.accountId}`}: ${a.confirmedTokens} tokens, $${a.confirmedUsd} / €${a.confirmedEur} (unconfirmed: ${a.unconfirmedCount})`,
       ),
+      `- Deleted accounts carryover: $${overview.breakdown.deletedAccountCarryover.confirmedUsd} / €${overview.breakdown.deletedAccountCarryover.confirmedEur} (reserved: $${overview.breakdown.deletedAccountCarryover.reservedUsd} / €${overview.breakdown.deletedAccountCarryover.reservedEur})`,
       `Totals: $${overview.breakdown.totals.confirmedUsd} / €${overview.breakdown.totals.confirmedEur}`,
     ];
     try {

@@ -252,6 +252,14 @@ test("AI settings and admin AI APIs enforce auth, CSRF, admin 403, missing-price
   assert.equal(logsText.includes("@fictional_handle"), false);
   assert.equal(logsText.includes(createdJson.request.attemptId), true);
 
+  // Malformed percent-encoding in :modelId returns 400 (never 500)
+  const malformedModel = await fetch(`${origin}/api/admin/ai/models/%E0%A4%A`, {
+    method: "DELETE",
+    headers: { Cookie: adminCookie, Origin: origin },
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(malformedModel.status, 400);
+
   // Clean up test key so subsequent suites see clean state
   await fetch(`${origin}/api/admin/ai/key`, {
     method: "DELETE",

@@ -233,9 +233,14 @@ function overlaps(start: number, end: number, ranges: Array<{ start: number; end
   return ranges.some((r) => start < r.end && end > r.start);
 }
 
-function isInsidePlaceholder(text: string, start: number, end: number): boolean {
-  const slice = text.slice(Math.max(0, start - 1), Math.min(text.length, end + 1));
-  return /\[REDACTED_[A-Z_]+\]/.test(slice);
+function collectPlaceholderRanges(text: string): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = [];
+  const placeholderRegex = /\[REDACTED_[A-Z_]+\]/g;
+  let match: RegExpExecArray | null;
+  while ((match = placeholderRegex.exec(text)) !== null) {
+    ranges.push({ start: match.index, end: match.index + match[0].length });
+  }
+  return ranges;
 }
 
 function detectUncertainSpans(
@@ -244,7 +249,7 @@ function detectUncertainSpans(
   keptSafeTexts: string[],
 ): UncertainSpan[] {
   const keptSet = new Set(keptSafeTexts.map((item) => item.trim().toLowerCase()));
-  const usedRanges: Array<{ start: number; end: number }> = [];
+  const usedRanges: Array<{ start: number; end: number }> = collectPlaceholderRanges(text);
   const spans: UncertainSpan[] = [];
 
   const pushMatches = (
@@ -259,10 +264,7 @@ function detectUncertainSpans(
       const value = match[0];
       const start = match.index;
       const end = start + value.length;
-      if (value.trim() === "" || isInsidePlaceholder(text, start, end)) {
-        continue;
-      }
-      if (overlaps(start, end, usedRanges)) {
+      if (value.trim() === "" || overlaps(start, end, usedRanges)) {
         continue;
       }
       if (keptSet.has(value.trim().toLowerCase())) {
