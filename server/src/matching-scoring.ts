@@ -1297,6 +1297,15 @@ export function evaluatePostingMatch(
     } else if (interestsStatus === "pass" && skillsStatus === "fail") {
       outcome = "needs_review";
       reviewReasons.push("interests_pass_skills_shortfall");
+    } else if (
+      uncertainCount > 0 &&
+      (
+        (failCount === 1 && passCount + uncertainCount >= 1) ||
+        (interestsStatus === "uncertain" && skillsStatus === "fail")
+      )
+    ) {
+      outcome = "needs_review";
+      reviewReasons.push("uncertainty_could_change_qualification");
     } else {
       outcome = "below_minimums";
     }

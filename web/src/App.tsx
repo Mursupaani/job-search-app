@@ -51,6 +51,8 @@ export function App() {
         setIdentifier("");
         setStatusMessage("");
         setView("signed-in");
+      } else if (result === "busy") {
+        setStatusMessage("Sign-in is temporarily busy. Try again shortly.");
       } else {
         setStatusMessage("Username, email, or password is incorrect.");
       }

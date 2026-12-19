@@ -148,7 +148,8 @@ Pure, side-effect-free TypeScript functions taking `(settings, preferences, asse
   4. Zero definite `'fail'` categories and (≥1 `'uncertain'` category or ≥1 mandatory review flag) -> `'needs_review'` (uncertainty could change qualification).
   5. Exactly 1 `'fail'` category, ≥1 `'pass'` category, and 0 `'uncertain'` categories -> `'needs_review'` (single-category shortfall).
   6. `interests === 'pass'` and `skills === 'fail'` (regardless of `practicalFit`) -> `'needs_review'` (high-interest exception).
-  7. Otherwise -> `'below_minimums'`.
+  7. Any `'uncertain'` category remains where resolving it to `'pass'` would trigger rule 5 (`failCount === 1 && passCount + uncertainCount >= 1`) or rule 6 (`interests === 'uncertain' && skills === 'fail'`) -> `'needs_review'` (uncertainty could change qualification).
+  8. Otherwise -> `'below_minimums'`.
   - Mismatches on strong preferences (`|preferenceValue| === 1.0`) are always surfaced in `strongMismatches` explanations without independently blocking a match.
 
 ### 5. Authenticated `/api/matching*` API Contract (`server/src/matching.ts` & `server/src/app-server.ts`)

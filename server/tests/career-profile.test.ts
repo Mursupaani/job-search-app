@@ -325,6 +325,43 @@ test("profile links support ordered CRUD, strict URL schemes, atomic reorder, an
 
   const listA = await (await apiRequest("/api/profile/links", { cookie: cookieA })).json() as { links: ProfileLinkPayload[] };
   assert.deepEqual(listA.links.map((l) => l.id), [second.id]);
+
+  // Reject sortOrder above cap (prevents int4 overflow on subsequent auto-order inserts)
+  const overflowSort = await apiRequest("/api/profile/links", {
+    method: "POST",
+    cookie: cookieA,
+    body: JSON.stringify({
+      label: "Overflow",
+      url: "https://overflow.example.test",
+      sortOrder: 2147483647,
+    }),
+  });
+  assert.equal(overflowSort.status, 400);
+
+  const maxSortRes = await apiRequest("/api/profile/links", {
+    method: "POST",
+    cookie: cookieA,
+    body: JSON.stringify({
+      label: "Max Sort",
+      url: "https://max.example.test",
+      sortOrder: 1_000_000,
+    }),
+  });
+  assert.equal(maxSortRes.status, 201);
+  const maxSortLink = await maxSortRes.json() as ProfileLinkPayload;
+  assert.equal(maxSortLink.sortOrder, 1_000_000);
+
+  const afterMaxRes = await apiRequest("/api/profile/links", {
+    method: "POST",
+    cookie: cookieA,
+    body: JSON.stringify({
+      label: "After Max",
+      url: "https://after-max.example.test",
+    }),
+  });
+  assert.equal(afterMaxRes.status, 201);
+  const afterMaxLink = await afterMaxRes.json() as ProfileLinkPayload;
+  assert.equal(afterMaxLink.sortOrder, 1_000_001);
 });
 
 interface SkillPayload {

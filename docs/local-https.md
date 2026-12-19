@@ -96,9 +96,11 @@ trust store when finished.
   `docker compose down` and `docker compose up --wait` (with idempotent
   migrations and a freshly regenerated TLS certificate).
 - Run `bash db/test-postgresql.sh --app-check` to run the full server API and
-  React shell test suites (`app-server.test.ts`, `db.test.ts`,
-  `http-server.test.ts`, `job-postings.test.ts`, and `web-app.test.ts`) from a
-  separate `app-tests` container against the slim `app` runtime image.
+  React shell test suites (`app-server.test.ts`, `career-profile.test.ts`,
+  `db.test.ts`, `http-response.test.ts`, `http-server.test.ts`,
+  `job-postings.test.ts`, `matching-scoring.test.ts`, `matching.test.ts`, and
+  `web-app.test.ts`) from a separate `app-tests` container against the slim
+  `app` runtime image.
 
 The Node test client uses `NODE_EXTRA_CA_CERTS` to trust the public certificate
 generated for that run and verifies the server at `127.0.0.1`. The suite covers

@@ -819,6 +819,15 @@ function isPgUniqueViolation(error: unknown): boolean {
   );
 }
 
+function isPgCheckViolation(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "23514"
+  );
+}
+
 function handleMatchingError(
   response: ServerResponse,
   route: string,
@@ -1148,20 +1157,18 @@ async function putMatchingSettings(request: IncomingMessage, response: ServerRes
 
 async function listPreferences(request: IncomingMessage, response: ServerResponse): Promise<void> {
   try {
-    const url = new URL(request.url ?? "/api/matching/preferences", "https://127.0.0.1:3000");
-    const rawPool = url.searchParams.get("pool");
-    let poolFilter: ScoringPool | null = null;
-    if (rawPool !== null) {
-      if (!SCORING_POOLS.includes(rawPool as ScoringPool)) {
-        sendJson(response, 400, { error: "Invalid pool filter" });
-        return;
+    const session = await runWithSession(request, (client, accountId) => {
+      const url = new URL(request.url ?? "/api/matching/preferences", "https://127.0.0.1:3000");
+      const rawPool = url.searchParams.get("pool");
+      let poolFilter: ScoringPool | null = null;
+      if (rawPool !== null) {
+        if (!SCORING_POOLS.includes(rawPool as ScoringPool)) {
+          throw new ValidationError("Invalid pool filter");
+        }
+        poolFilter = rawPool as ScoringPool;
       }
-      poolFilter = rawPool as ScoringPool;
-    }
-
-    const session = await runWithSession(request, (client, accountId) =>
-      selectPreferences(client, accountId, poolFilter),
-    );
+      return selectPreferences(client, accountId, poolFilter);
+    });
     if (!session.authenticated) {
       sendJson(response, 401, { error: "Sign in first" });
       return;
@@ -1314,16 +1321,23 @@ async function putInterviewDraft(request: IncomingMessage, response: ServerRespo
     }
 
     const session = await runWithSession(request, async (client, accountId) => {
-      const result = await client.query<InterviewDraftRow>(
-        `INSERT INTO matching_interview_drafts (account_id, interview_draft)
-         VALUES ($1, $2::jsonb)
-         ON CONFLICT (account_id) DO UPDATE SET
-           interview_draft = EXCLUDED.interview_draft,
-           updated_at = CURRENT_TIMESTAMP
-         RETURNING interview_draft, updated_at`,
-        [accountId, JSON.stringify(draft.value)],
-      );
-      return formatInterviewDraft(result.rows[0]);
+      try {
+        const result = await client.query<InterviewDraftRow>(
+          `INSERT INTO matching_interview_drafts (account_id, interview_draft)
+           VALUES ($1, $2::jsonb)
+           ON CONFLICT (account_id) DO UPDATE SET
+             interview_draft = EXCLUDED.interview_draft,
+             updated_at = CURRENT_TIMESTAMP
+           RETURNING interview_draft, updated_at`,
+          [accountId, JSON.stringify(draft.value)],
+        );
+        return formatInterviewDraft(result.rows[0]);
+      } catch (error) {
+        if (isPgCheckViolation(error)) {
+          throw new ValidationError("Interview draft exceeds maximum stored size");
+        }
+        throw error;
+      }
     });
 
     if (!session.authenticated) {

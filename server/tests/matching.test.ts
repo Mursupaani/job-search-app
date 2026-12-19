@@ -76,6 +76,10 @@ test("matching API enforces auth, CSRF, content-type, payload size, and method c
   assert.equal(unauth.status, 401);
   assertSecurityHeaders(unauth.headers);
 
+  const unauthBadPool = await apiRequest("/api/matching/preferences?pool=invalid");
+  assert.equal(unauthBadPool.status, 401);
+  assertSecurityHeaders(unauthBadPool.headers);
+
   const csrfCrossOrigin = await apiRequest("/api/matching/settings", {
     method: "PUT",
     cookie,
@@ -413,6 +417,19 @@ test("interview draft save/discard/confirm lifecycle is atomic and leaves matchi
   });
   assert.equal(badDraft.status, 400);
 
+  // Compact ~50 KiB JSON array expands past 65,536 bytes as PostgreSQL jsonb::text -> 400 (not 500)
+  const denseExpandedDraft = await apiRequest("/api/matching/interview-draft", {
+    method: "PUT",
+    cookie,
+    body: JSON.stringify({
+      version: 1,
+      scope: "full",
+      currentStep: 1,
+      answers: { arr: Array.from({ length: 25_000 }, () => 1) },
+    }),
+  });
+  assert.equal(denseExpandedDraft.status, 400);
+
   // Discard draft idempotently
   const discard1 = await apiRequest("/api/matching/interview-draft", { method: "DELETE", cookie });
   assert.equal(discard1.status, 204);
@@ -540,4 +557,96 @@ test("interview draft save/discard/confirm lifecycle is atomic and leaves matchi
   assert.equal(updatedAutonomy?.label, "Full-stack autonomy");
   assert.equal(updatedAutonomy?.multiplier, 2);
   assert.equal(afterUpdateAndDelete.preferences.some((p) => p.id === mentorshipPref.id), false);
+});
+
+test("interview confirm rejects cross-account preference IDs and concurrent writes enforce pool weight rule", async () => {
+  const cookieA = await signInAs("fictional-match-idor-a", "fictional-match-idor-a@example.test");
+  const cookieB = await signInAs("fictional-match-idor-b", "fictional-match-idor-b@example.test");
+
+  const createARes = await apiRequest("/api/matching/preferences", {
+    method: "POST",
+    cookie: cookieA,
+    body: JSON.stringify({
+      pool: "role",
+      label: "Owned by A",
+      status: "decided",
+      preferenceValue: 1,
+      multiplier: 1,
+    }),
+  });
+  assert.equal(createARes.status, 201);
+  const prefA = (await createARes.json() as { preference: { id: number; label: string } }).preference;
+
+  const crossDelete = await apiRequest("/api/matching/interview/confirm", {
+    method: "POST",
+    cookie: cookieB,
+    body: JSON.stringify({
+      preferences: { deleteIds: [prefA.id] },
+    }),
+  });
+  assert.equal(crossDelete.status, 400);
+
+  const crossUpdate = await apiRequest("/api/matching/interview/confirm", {
+    method: "POST",
+    cookie: cookieB,
+    body: JSON.stringify({
+      preferences: {
+        upsert: [
+          {
+            id: prefA.id,
+            pool: "role",
+            label: "Hijacked by B",
+            status: "decided",
+            preferenceValue: 1,
+            multiplier: 1,
+          },
+        ],
+      },
+    }),
+  });
+  assert.equal(crossUpdate.status, 400);
+
+  const listA = await (await apiRequest("/api/matching/preferences", { cookie: cookieA })).json() as {
+    preferences: Array<{ id: number; label: string }>;
+  };
+  assert.equal(listA.preferences.length, 1);
+  assert.equal(listA.preferences[0]?.id, prefA.id);
+  assert.equal(listA.preferences[0]?.label, "Owned by A");
+
+  // Concurrent conflicting writes in same pool & direction serialize via lockAccount
+  const cookieRace = await signInAs("fictional-match-race-1", "fictional-match-race-1@example.test");
+  const [raceStrong, raceMild] = await Promise.all([
+    apiRequest("/api/matching/preferences", {
+      method: "POST",
+      cookie: cookieRace,
+      body: JSON.stringify({
+        pool: "day_to_day",
+        label: "Concurrent strong",
+        status: "decided",
+        preferenceValue: 1,
+        multiplier: 1,
+      }),
+    }),
+    apiRequest("/api/matching/preferences", {
+      method: "POST",
+      cookie: cookieRace,
+      body: JSON.stringify({
+        pool: "day_to_day",
+        label: "Concurrent mild",
+        status: "decided",
+        preferenceValue: 0.5,
+        multiplier: 3,
+      }),
+    }),
+  ]);
+  const statuses = [raceStrong.status, raceMild.status].sort((a, b) => a - b);
+  assert.deepEqual(statuses, [201, 409]);
+  const conflictResp = raceStrong.status === 409 ? raceStrong : raceMild;
+  const conflictBody = await conflictResp.json() as { code?: string };
+  assert.equal(conflictBody.code, "WEIGHT_RULE_CONFLICT");
+
+  const persistedRace = await (await apiRequest("/api/matching/preferences?pool=day_to_day", { cookie: cookieRace })).json() as {
+    preferences: Array<{ label: string }>;
+  };
+  assert.equal(persistedRace.preferences.length, 1);
 });

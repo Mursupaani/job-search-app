@@ -107,8 +107,8 @@ Tier requirements, and spending limits are defined in
 
 ### Current work boundary
 
-Local prototype development is underway using fictional data, one approved
-GitHub issue at a time. Purchasing hosting, connecting to live email, or
+Local prototype development is underway using fictional data, one active
+feature at a time. Purchasing hosting, connecting to live email, or
 deploying with real CVs or other personal data still requires separate user
 approval.
 

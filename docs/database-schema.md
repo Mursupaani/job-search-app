@@ -97,7 +97,7 @@ token. The row also stores a time-zone-aware expiry and an optional revocation
 timestamp. A regular session in the local exercise expires 30 minutes after
 sign-in. Signing out sets the revocation timestamp so replaying the old cookie
 is rejected. The server checks the expiry and revocation timestamp each time the
-browser opens the protected page. See the [local exercise](local-https.md#try-a-regular-sign-in-session).
+browser opens the protected page. See the [local HTTPS guide](local-https.md#seed-a-fictional-account-and-open-in-a-browser).
 
 ## Career profile migration
 
