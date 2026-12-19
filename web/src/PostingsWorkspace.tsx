@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
+  Building2,
   Check,
   Copy,
   ExternalLink,
   FileText,
   Link2,
   Loader2,
+  Pencil,
   Plus,
   Search,
   X,
 } from "lucide-react";
-import { createPosting, getPosting, listPostings } from "./api.ts";
+import { createPosting, getPosting, listPostings, updatePosting } from "./api.ts";
 import { AlertBanner } from "./components/ui/AlertBanner.tsx";
 import { Badge } from "./components/ui/Badge.tsx";
 import { Button } from "./components/ui/Button.tsx";
@@ -21,14 +23,17 @@ import { Field, inputClassName } from "./components/ui/Field.tsx";
 import {
   countPostingStats,
   filterPostings,
-  formatPostingPreview,
-  formatPostingSnippet,
+  formatPostingHeading,
+  formatPostingListSnippet,
   formatPostingTimestamp,
   formatRelativePostingDate,
   formatSourceHostname,
+  maxPostingMetadataLength,
   parseSafeSourceUrl,
   validatePostingDraft,
+  validatePostingMetadata,
   type PostingFieldErrors,
+  type PostingMetadataFieldErrors,
   type SavedPosting,
 } from "./postings.ts";
 
@@ -42,6 +47,8 @@ export function PostingsWorkspace({
   onSessionExpired,
 }: PostingsWorkspaceProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [positionTitle, setPositionTitle] = useState("");
+  const [companyName, setCompanyName] = useState("");
   const [originalText, setOriginalText] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [fieldErrors, setFieldErrors] = useState<PostingFieldErrors>({});
@@ -60,10 +67,31 @@ export function PostingsWorkspace({
   const [detailError, setDetailError] = useState("");
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
+  const [editingDetails, setEditingDetails] = useState(false);
+  const [editPositionTitle, setEditPositionTitle] = useState("");
+  const [editCompanyName, setEditCompanyName] = useState("");
+  const [editFieldErrors, setEditFieldErrors] = useState<PostingMetadataFieldErrors>({});
+  const [editErrorMessage, setEditErrorMessage] = useState("");
+  const [editSaving, setEditSaving] = useState(false);
+
   const mountedRef = useRef(true);
   const openRequestIdRef = useRef(0);
   const listRequestIdRef = useRef(0);
+  const editRequestIdRef = useRef(0);
+  const selectedPostingIdRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+
+  selectedPostingIdRef.current = selectedPostingId;
+
+  const resetDetailEdit = useCallback(() => {
+    editRequestIdRef.current += 1;
+    setEditingDetails(false);
+    setEditPositionTitle("");
+    setEditCompanyName("");
+    setEditFieldErrors({});
+    setEditErrorMessage("");
+    setEditSaving(false);
+  }, []);
 
   const fetchPostingsList = useCallback(
     async (isCancelled: () => boolean) => {
@@ -136,15 +164,90 @@ export function PostingsWorkspace({
 
   function handleCloseDetail() {
     openRequestIdRef.current += 1;
+    selectedPostingIdRef.current = null;
+    resetDetailEdit();
     setSelectedPostingId(null);
     setReopenedPosting(null);
     setDetailLoading(false);
     setDetailError("");
   }
 
+  function handleStartEditDetails(posting: SavedPosting) {
+    editRequestIdRef.current += 1;
+    setEditPositionTitle(posting.positionTitle ?? "");
+    setEditCompanyName(posting.companyName ?? "");
+    setEditFieldErrors({});
+    setEditErrorMessage("");
+    setEditSaving(false);
+    setEditingDetails(true);
+  }
+
+  async function handleSavePostingDetails(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!reopenedPosting || editSaving) return;
+
+    const validated = validatePostingMetadata(editPositionTitle, editCompanyName);
+    if (!validated.ok) {
+      setEditFieldErrors(validated.fieldErrors);
+      setEditErrorMessage(validated.error);
+      return;
+    }
+
+    const postingId = reopenedPosting.id;
+    const requestId = editRequestIdRef.current + 1;
+    editRequestIdRef.current = requestId;
+    setEditFieldErrors({});
+    setEditErrorMessage("");
+    setEditSaving(true);
+
+    try {
+      const result = await updatePosting(postingId, {
+        positionTitle: validated.positionTitle,
+        companyName: validated.companyName,
+      });
+      if (!mountedRef.current || editRequestIdRef.current !== requestId) {
+        return;
+      }
+      if (result.status === "unauthenticated") {
+        onSessionExpired();
+        return;
+      }
+      if (result.status === "not-found") {
+        resetDetailEdit();
+        if (selectedPostingIdRef.current === postingId) {
+          setReopenedPosting(null);
+          setDetailError("That posting could not be found.");
+        }
+        return;
+      }
+      if (result.status === "validation-error") {
+        setEditErrorMessage(result.message);
+        return;
+      }
+
+      setPostings((current) =>
+        current.map((posting) => (posting.id === result.posting.id ? result.posting : posting)),
+      );
+      if (selectedPostingIdRef.current === result.posting.id) {
+        setReopenedPosting(result.posting);
+        resetDetailEdit();
+      }
+      setNotice("Posting details updated.");
+    } catch {
+      if (!mountedRef.current || editRequestIdRef.current !== requestId) {
+        return;
+      }
+      setEditErrorMessage("Could not update posting details.");
+    } finally {
+      if (mountedRef.current && editRequestIdRef.current === requestId) {
+        setEditSaving(false);
+      }
+    }
+  }
+
   async function handleSavePosting(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const draft = validatePostingDraft(originalText, sourceUrl);
+    const draft = validatePostingDraft(originalText, sourceUrl, positionTitle, companyName);
     if (!draft.ok) {
       setFieldErrors(draft.fieldErrors);
       setSaveErrorMessage(draft.error);
@@ -159,6 +262,8 @@ export function PostingsWorkspace({
       const result = await createPosting({
         originalText: draft.originalText,
         sourceUrl: draft.sourceUrl,
+        positionTitle: draft.positionTitle,
+        companyName: draft.companyName,
       });
       if (!mountedRef.current) {
         return;
@@ -172,6 +277,8 @@ export function PostingsWorkspace({
         return;
       }
 
+      setPositionTitle("");
+      setCompanyName("");
       setOriginalText("");
       setSourceUrl("");
       setFieldErrors({});
@@ -183,6 +290,8 @@ export function PostingsWorkspace({
       ]);
       setListError("");
       openRequestIdRef.current += 1;
+      selectedPostingIdRef.current = result.posting.id;
+      resetDetailEdit();
       setSelectedPostingId(result.posting.id);
       setReopenedPosting(result.posting);
       setDetailLoading(false);
@@ -208,6 +317,8 @@ export function PostingsWorkspace({
 
     const requestId = openRequestIdRef.current + 1;
     openRequestIdRef.current = requestId;
+    selectedPostingIdRef.current = id;
+    resetDetailEdit();
     setSelectedPostingId(id);
     setDetailLoading(true);
     setDetailError("");
@@ -364,7 +475,7 @@ export function PostingsWorkspace({
               type="search"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Search postings by text or URL…"
+              placeholder="Search by title, company, text, or URL…"
               aria-label="Search saved postings"
               className={inputClassName(false, "pl-9 pr-9")}
             />
@@ -397,7 +508,7 @@ export function PostingsWorkspace({
                 <ul className="space-y-2">
                   {visiblePostings.map((posting) => {
                     const isSelected = selectedPostingId === posting.id;
-                    const snippet = formatPostingSnippet(posting.originalText);
+                    const snippet = formatPostingListSnippet(posting);
                     const hostname = formatSourceHostname(posting.sourceUrl);
                     const fullDate = formatPostingTimestamp(posting.createdAt);
                     return (
@@ -416,7 +527,7 @@ export function PostingsWorkspace({
                         >
                           <div className="flex items-start justify-between gap-2">
                             <span className="line-clamp-1 text-sm font-semibold text-ink-primary">
-                              {formatPostingPreview(posting.originalText)}
+                              {formatPostingHeading(posting)}
                             </span>
                             <time
                               dateTime={posting.createdAt}
@@ -426,6 +537,13 @@ export function PostingsWorkspace({
                               {formatRelativePostingDate(posting.createdAt)}
                             </time>
                           </div>
+
+                          {posting.companyName !== null && (
+                            <p className="mt-1 flex min-w-0 items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                              <Building2 className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden="true" />
+                              <span className="truncate">{posting.companyName}</span>
+                            </p>
+                          )}
 
                           {snippet !== "" && (
                             <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-ink-secondary">
@@ -498,66 +616,190 @@ export function PostingsWorkspace({
 
               {!detailLoading && reopenedPosting !== null && (
                 <article className="rounded-xl border border-border-subtle bg-surface-card shadow-xs">
-                  <header className="flex flex-wrap items-start justify-between gap-3 border-b border-border-subtle p-5">
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <h4 className="text-base font-semibold leading-snug text-ink-primary">
-                        {formatPostingPreview(reopenedPosting.originalText, 120)}
-                      </h4>
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
-                        <Badge variant="neutral" className="tabular-nums">
-                          <time dateTime={reopenedPosting.createdAt}>
-                            Saved {formatPostingTimestamp(reopenedPosting.createdAt)}
-                          </time>
-                        </Badge>
-
-                        {reopenedPosting.sourceUrl === null ? (
-                          <span className="text-ink-muted">No source link saved</span>
-                        ) : safeSourceUrl !== null ? (
-                          <a
-                            href={safeSourceUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 rounded-full border border-accent-border bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-accent-ink transition-colors hover:bg-accent-border/50"
-                          >
-                            <span>{sourceHost ?? "Source link"}</span>
-                            <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
-                          </a>
-                        ) : (
-                          <Badge variant="warning" className="break-all">
-                            {reopenedPosting.sourceUrl} (link disabled)
-                          </Badge>
+                  <header className="space-y-4 border-b border-border-subtle p-5">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <h4 className="text-base font-semibold leading-snug text-ink-primary">
+                          {formatPostingHeading(reopenedPosting, 120)}
+                        </h4>
+                        {reopenedPosting.companyName !== null && (
+                          <p className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-ink-secondary">
+                            <Building2 className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+                            <span className="truncate">{reopenedPosting.companyName}</span>
+                          </p>
                         )}
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
+                          <Badge variant="neutral" className="tabular-nums">
+                            <time dateTime={reopenedPosting.createdAt}>
+                              Saved {formatPostingTimestamp(reopenedPosting.createdAt)}
+                            </time>
+                          </Badge>
+
+                          {reopenedPosting.sourceUrl === null ? (
+                            <span className="text-ink-muted">No source link saved</span>
+                          ) : safeSourceUrl !== null ? (
+                            <a
+                              href={safeSourceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-full border border-accent-border bg-accent-soft px-2.5 py-0.5 text-xs font-medium text-accent-ink transition-colors hover:bg-accent-border/50"
+                            >
+                              <span>{sourceHost ?? "Source link"}</span>
+                              <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            </a>
+                          ) : (
+                            <Badge variant="warning" className="break-all">
+                              {reopenedPosting.sourceUrl} (link disabled)
+                            </Badge>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {!editingDetails && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => handleStartEditDetails(reopenedPosting)}
+                          >
+                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                            {reopenedPosting.positionTitle !== null || reopenedPosting.companyName !== null
+                              ? "Edit details"
+                              : "Add details"}
+                          </Button>
+                        )}
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => void handleCopyPosting(reopenedPosting)}
+                        >
+                          {copiedId === reopenedPosting.id ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-positive" aria-hidden="true" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              Copy text
+                            </>
+                          )}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Close posting"
+                          title="Close posting"
+                          onClick={handleCloseDetail}
+                        >
+                          <X className="h-4 w-4" aria-hidden="true" />
+                        </Button>
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => void handleCopyPosting(reopenedPosting)}
+                    {editingDetails && (
+                      <form
+                        className="space-y-3 rounded-lg border border-border-subtle bg-surface-subtle/60 p-4"
+                        noValidate
+                        onSubmit={(event) => void handleSavePostingDetails(event)}
                       >
-                        {copiedId === reopenedPosting.id ? (
-                          <>
-                            <Check className="h-3.5 w-3.5 text-positive" aria-hidden="true" />
-                            Copied
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                            Copy text
-                          </>
+                        {editErrorMessage !== "" && (
+                          <AlertBanner variant="error">{editErrorMessage}</AlertBanner>
                         )}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label="Close posting"
-                        title="Close posting"
-                        onClick={handleCloseDetail}
-                      >
-                        <X className="h-4 w-4" aria-hidden="true" />
-                      </Button>
-                    </div>
+
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <Field
+                            htmlFor="edit-posting-position-title"
+                            label="Position title"
+                            error={editFieldErrors.positionTitle}
+                            errorId="edit-posting-position-title-error"
+                          >
+                            <input
+                              id="edit-posting-position-title"
+                              name="positionTitle"
+                              type="text"
+                              maxLength={maxPostingMetadataLength}
+                              placeholder="e.g. Senior Backend Engineer"
+                              value={editPositionTitle}
+                              aria-invalid={editFieldErrors.positionTitle ? "true" : undefined}
+                              aria-describedby={
+                                editFieldErrors.positionTitle
+                                  ? "edit-posting-position-title-error"
+                                  : undefined
+                              }
+                              onChange={(event) => {
+                                setEditPositionTitle(event.target.value);
+                                if (editFieldErrors.positionTitle) {
+                                  setEditFieldErrors((current) => ({
+                                    ...current,
+                                    positionTitle: undefined,
+                                  }));
+                                }
+                              }}
+                              className={inputClassName(Boolean(editFieldErrors.positionTitle))}
+                            />
+                          </Field>
+
+                          <Field
+                            htmlFor="edit-posting-company-name"
+                            label="Company name"
+                            error={editFieldErrors.companyName}
+                            errorId="edit-posting-company-name-error"
+                          >
+                            <input
+                              id="edit-posting-company-name"
+                              name="companyName"
+                              type="text"
+                              maxLength={maxPostingMetadataLength}
+                              placeholder="e.g. Northwind Example Oy"
+                              value={editCompanyName}
+                              aria-invalid={editFieldErrors.companyName ? "true" : undefined}
+                              aria-describedby={
+                                editFieldErrors.companyName
+                                  ? "edit-posting-company-name-error"
+                                  : undefined
+                              }
+                              onChange={(event) => {
+                                setEditCompanyName(event.target.value);
+                                if (editFieldErrors.companyName) {
+                                  setEditFieldErrors((current) => ({
+                                    ...current,
+                                    companyName: undefined,
+                                  }));
+                                }
+                              }}
+                              className={inputClassName(Boolean(editFieldErrors.companyName))}
+                            />
+                          </Field>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs text-ink-muted">
+                            Leave a field blank to clear it.
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={editSaving}
+                              onClick={resetDetailEdit}
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              type="submit"
+                              variant="primary"
+                              size="sm"
+                              loading={editSaving}
+                              disabled={busy}
+                            >
+                              {editSaving ? "Saving…" : "Save details"}
+                            </Button>
+                          </div>
+                        </div>
+                      </form>
+                    )}
                   </header>
 
                   <div className="p-5">
@@ -575,7 +817,7 @@ export function PostingsWorkspace({
       <Drawer
         open={drawerOpen}
         title="Add job posting"
-        subtitle="Paste the full posting text verbatim and optionally include the original link."
+        subtitle="Paste the full posting text verbatim and optionally include a position title, company name, and source link."
         onClose={closeAddDrawer}
         footer={
           <>
@@ -608,6 +850,62 @@ export function PostingsWorkspace({
           {saveErrorMessage !== "" && (
             <AlertBanner variant="error">{saveErrorMessage}</AlertBanner>
           )}
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              htmlFor="posting-position-title"
+              label="Position title (optional)"
+              error={fieldErrors.positionTitle}
+              errorId="posting-position-title-error"
+            >
+              <input
+                id="posting-position-title"
+                name="positionTitle"
+                type="text"
+                maxLength={maxPostingMetadataLength}
+                placeholder="e.g. Senior Backend Engineer"
+                value={positionTitle}
+                aria-invalid={fieldErrors.positionTitle ? "true" : undefined}
+                aria-describedby={
+                  fieldErrors.positionTitle ? "posting-position-title-error" : undefined
+                }
+                onChange={(event) => {
+                  setPositionTitle(event.target.value);
+                  if (fieldErrors.positionTitle) {
+                    setFieldErrors((current) => ({ ...current, positionTitle: undefined }));
+                  }
+                }}
+                className={inputClassName(Boolean(fieldErrors.positionTitle))}
+              />
+            </Field>
+
+            <Field
+              htmlFor="posting-company-name"
+              label="Company name (optional)"
+              error={fieldErrors.companyName}
+              errorId="posting-company-name-error"
+            >
+              <input
+                id="posting-company-name"
+                name="companyName"
+                type="text"
+                maxLength={maxPostingMetadataLength}
+                placeholder="e.g. Northwind Example Oy"
+                value={companyName}
+                aria-invalid={fieldErrors.companyName ? "true" : undefined}
+                aria-describedby={
+                  fieldErrors.companyName ? "posting-company-name-error" : undefined
+                }
+                onChange={(event) => {
+                  setCompanyName(event.target.value);
+                  if (fieldErrors.companyName) {
+                    setFieldErrors((current) => ({ ...current, companyName: undefined }));
+                  }
+                }}
+                className={inputClassName(Boolean(fieldErrors.companyName))}
+              />
+            </Field>
+          </div>
 
           <Field
             htmlFor="posting-text"

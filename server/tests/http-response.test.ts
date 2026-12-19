@@ -267,6 +267,20 @@ test("session and postings handlers log sanitized 500 metadata on database error
           signal: AbortSignal.timeout(5000),
         }),
     },
+    {
+      expectedRoute: "PATCH /api/postings/:id",
+      request: () =>
+        fetch(`http://127.0.0.1:${port}/api/postings/42`, {
+          method: "PATCH",
+          headers: {
+            Cookie: dummyCookie,
+            Origin: origin,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ companyName: sensitivePostingBody }),
+          signal: AbortSignal.timeout(5000),
+        }),
+    },
   ];
 
   for (const [index, entry] of cases.entries()) {

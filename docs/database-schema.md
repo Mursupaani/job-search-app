@@ -128,6 +128,16 @@ schema, exact `BigInt` scoring rules, and `/api/matching*` API contract.
 `bash db/test-postgresql.sh` runs [matching.sql](../db/tests/matching.sql)
 alongside the earlier SQL suites.
 
+## Job posting metadata migration
+
+The [seventh migration](../db/migrations/007_job_posting_company_and_title.sql)
+adds nullable `company_name` and `position_title` columns to `job_postings`
+with `CHECK` constraints enforcing trimmed values of 1–200 characters and no
+ASCII control characters (`COLLATE "C" !~ '[[:cntrl:]]'`), leaving omitted
+values as `NULL`. `bash db/test-postgresql.sh` runs
+[job_posting_metadata.sql](../db/tests/job_posting_metadata.sql) alongside the
+earlier SQL suites.
+
 ## Ownership of linked records
 
 Relationships between account-owned records must stay within one account. For

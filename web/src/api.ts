@@ -8,6 +8,12 @@ export type CreatePostingResult =
   | { status: "validation-error"; message: string }
   | { status: "unauthenticated" };
 
+export type UpdatePostingResult =
+  | { status: "updated"; posting: SavedPosting }
+  | { status: "validation-error"; message: string }
+  | { status: "not-found" }
+  | { status: "unauthenticated" };
+
 export type ListPostingsResult =
   | { status: "ok"; postings: SavedPosting[] }
   | { status: "unauthenticated" };
@@ -95,9 +101,14 @@ export async function signOut(): Promise<void> {
   }
 }
 
-/** Saves a pasted job posting and optional source URL for the signed-in account. */
+/** Saves a pasted job posting and optional source URL, company name, and position title for the signed-in account. */
 export async function createPosting(
-  input: { originalText: string; sourceUrl: string | null },
+  input: {
+    originalText: string;
+    sourceUrl: string | null;
+    companyName?: string | null;
+    positionTitle?: string | null;
+  },
   fetchFn: typeof fetch = fetch,
 ): Promise<CreatePostingResult> {
   const response = await fetchFn("/api/postings", {
@@ -113,7 +124,7 @@ export async function createPosting(
   if (response.status === 400) {
     return {
       status: "validation-error",
-      message: await readErrorMessage(response, "Check the job posting text and source URL."),
+      message: await readErrorMessage(response, "Check the job posting details and try again."),
     };
   }
   if (response.status === 413) {
@@ -130,6 +141,41 @@ export async function createPosting(
     throw new Error("Unexpected create posting response");
   }
   return { status: "created", posting: data };
+}
+
+/** Updates optional company name and/or position title on a saved job posting. */
+export async function updatePosting(
+  id: number,
+  input: { companyName?: string | null; positionTitle?: string | null },
+  fetchFn: typeof fetch = fetch,
+): Promise<UpdatePostingResult> {
+  const response = await fetchFn(`/api/postings/${encodeURIComponent(String(id))}`, {
+    method: "PATCH",
+    mode: "same-origin",
+    redirect: "error",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (response.status === 401) {
+    return { status: "unauthenticated" };
+  }
+  if (response.status === 404) {
+    return { status: "not-found" };
+  }
+  if (response.status === 400) {
+    return {
+      status: "validation-error",
+      message: await readErrorMessage(response, "Check the position title and company name."),
+    };
+  }
+  if (response.status !== 200) {
+    throw new Error(`Unexpected update posting status: ${response.status}`);
+  }
+  const data: unknown = await response.json();
+  if (!isSavedPosting(data)) {
+    throw new Error("Unexpected update posting response");
+  }
+  return { status: "updated", posting: data };
 }
 
 /** Lists saved job postings for the signed-in account, newest first. */

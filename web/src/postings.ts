@@ -1,22 +1,93 @@
 export const maxSourceUrlLength = 2048;
+export const maxPostingMetadataLength = 200;
 
 export interface SavedPosting {
   id: number;
   originalText: string;
   sourceUrl: string | null;
+  companyName: string | null;
+  positionTitle: string | null;
   createdAt: string;
 }
 
-export type PostingFieldErrors = {
+export type PostingMetadataFieldErrors = {
+  positionTitle?: string;
+  companyName?: string;
+};
+
+export type PostingFieldErrors = PostingMetadataFieldErrors & {
   originalText?: string;
   sourceUrl?: string;
 };
 
+export type PostingMetadataResult =
+  | { ok: true; positionTitle: string | null; companyName: string | null }
+  | { ok: false; error: string; fieldErrors: PostingMetadataFieldErrors };
+
 export type PostingDraftResult =
-  | { ok: true; originalText: string; sourceUrl: string | null }
+  | {
+      ok: true;
+      originalText: string;
+      sourceUrl: string | null;
+      companyName: string | null;
+      positionTitle: string | null;
+    }
   | { ok: false; error: string; fieldErrors: PostingFieldErrors };
 
 const controlCharactersPattern = /[\u0000-\u001F\u007F]/;
+
+function validateSingleLineMetadataField(
+  raw: string,
+  label: string,
+): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (controlCharactersPattern.test(raw)) {
+    return { ok: false, error: `${label} cannot include control characters.` };
+  }
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return { ok: true, value: null };
+  }
+  if (trimmed.length > maxPostingMetadataLength) {
+    return {
+      ok: false,
+      error: `${label} must be at most ${maxPostingMetadataLength} characters.`,
+    };
+  }
+  return { ok: true, value: trimmed };
+}
+
+/** Validates optional position title and company name fields for create and edit forms. */
+export function validatePostingMetadata(
+  rawPositionTitle: string,
+  rawCompanyName: string,
+): PostingMetadataResult {
+  const fieldErrors: PostingMetadataFieldErrors = {};
+
+  const titleResult = validateSingleLineMetadataField(rawPositionTitle, "Position title");
+  if (!titleResult.ok) {
+    fieldErrors.positionTitle = titleResult.error;
+  }
+
+  const companyResult = validateSingleLineMetadataField(rawCompanyName, "Company name");
+  if (!companyResult.ok) {
+    fieldErrors.companyName = companyResult.error;
+  }
+
+  const firstError = fieldErrors.positionTitle ?? fieldErrors.companyName;
+  if (firstError !== undefined || !titleResult.ok || !companyResult.ok) {
+    return {
+      ok: false,
+      error: firstError ?? "Check the position title and company name.",
+      fieldErrors,
+    };
+  }
+
+  return {
+    ok: true,
+    positionTitle: titleResult.value,
+    companyName: companyResult.value,
+  };
+}
 
 /** Validates a source URL against http/https and returns a canonical safe URL, or null when invalid. */
 export function parseSafeSourceUrl(rawUrl: string | null | undefined): string | null {
@@ -46,8 +117,15 @@ export function parseSafeSourceUrl(rawUrl: string | null | undefined): string | 
 export function validatePostingDraft(
   originalText: string,
   rawSourceUrl: string,
+  rawPositionTitle = "",
+  rawCompanyName = "",
 ): PostingDraftResult {
   const fieldErrors: PostingFieldErrors = {};
+
+  const metadata = validatePostingMetadata(rawPositionTitle, rawCompanyName);
+  if (!metadata.ok) {
+    Object.assign(fieldErrors, metadata.fieldErrors);
+  }
 
   if (originalText.trim().length === 0 || originalText.includes("\u0000")) {
     fieldErrors.originalText = "Paste the job posting text before saving.";
@@ -69,12 +147,22 @@ export function validatePostingDraft(
     }
   }
 
-  const firstError = fieldErrors.originalText ?? fieldErrors.sourceUrl;
-  if (firstError !== undefined) {
-    return { ok: false, error: firstError, fieldErrors };
+  const firstError =
+    fieldErrors.positionTitle ??
+    fieldErrors.companyName ??
+    fieldErrors.originalText ??
+    fieldErrors.sourceUrl;
+  if (firstError !== undefined || !metadata.ok) {
+    return { ok: false, error: firstError ?? "Check the job posting details.", fieldErrors };
   }
 
-  return { ok: true, originalText, sourceUrl: validatedUrl };
+  return {
+    ok: true,
+    originalText,
+    sourceUrl: validatedUrl,
+    companyName: metadata.companyName,
+    positionTitle: metadata.positionTitle,
+  };
 }
 
 /** Returns a single-line plain-text preview from the first non-empty line of a posting. */
@@ -88,6 +176,17 @@ export function formatPostingPreview(originalText: string, maxLength = 80): stri
   return "Untitled posting";
 }
 
+/** Returns the saved position title when present, otherwise falls back to the first-line preview. */
+export function formatPostingHeading(
+  posting: Pick<SavedPosting, "positionTitle" | "originalText">,
+  maxLength = 80,
+): string {
+  if (posting.positionTitle !== null && posting.positionTitle.trim().length > 0) {
+    return posting.positionTitle;
+  }
+  return formatPostingPreview(posting.originalText, maxLength);
+}
+
 /** Returns a short single-line excerpt starting from the second non-empty line (or remainder). */
 export function formatPostingSnippet(originalText: string, maxLength = 120): string {
   const nonEmptyLines = originalText
@@ -98,6 +197,31 @@ export function formatPostingSnippet(originalText: string, maxLength = 120): str
     return "";
   }
   const combined = nonEmptyLines.slice(1).join(" · ");
+  return combined.length > maxLength ? `${combined.slice(0, maxLength)}…` : combined;
+}
+
+/** Returns a list snippet, skipping the first line when it duplicates the saved position title. */
+export function formatPostingListSnippet(
+  posting: Pick<SavedPosting, "positionTitle" | "originalText">,
+  maxLength = 120,
+): string {
+  if (posting.positionTitle === null) {
+    return formatPostingSnippet(posting.originalText, maxLength);
+  }
+  const nonEmptyLines = posting.originalText
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/\s+/g, " "))
+    .filter((line) => line.length > 0);
+  if (nonEmptyLines.length === 0) {
+    return "";
+  }
+  const startIndex =
+    nonEmptyLines[0].toLowerCase() === posting.positionTitle.trim().toLowerCase() ? 1 : 0;
+  const remaining = nonEmptyLines.slice(startIndex);
+  if (remaining.length === 0) {
+    return "";
+  }
+  const combined = remaining.join(" · ");
   return combined.length > maxLength ? `${combined.slice(0, maxLength)}…` : combined;
 }
 
@@ -167,7 +291,7 @@ export function formatSourceHostname(rawUrl: string | null | undefined): string 
   }
 }
 
-/** Filters saved postings client-side by case-insensitive substring match against text or URL. */
+/** Filters saved postings client-side by case-insensitive substring match against title, company, text, or URL. */
 export function filterPostings(
   postings: readonly SavedPosting[],
   query: string,
@@ -178,6 +302,8 @@ export function filterPostings(
   }
   return postings.filter(
     (posting) =>
+      (posting.positionTitle !== null && posting.positionTitle.toLowerCase().includes(needle)) ||
+      (posting.companyName !== null && posting.companyName.toLowerCase().includes(needle)) ||
       posting.originalText.toLowerCase().includes(needle) ||
       (posting.sourceUrl !== null && posting.sourceUrl.toLowerCase().includes(needle)),
   );
@@ -204,6 +330,8 @@ export function isSavedPosting(value: unknown): value is SavedPosting {
     record.id > 0 &&
     typeof record.originalText === "string" &&
     (record.sourceUrl === null || typeof record.sourceUrl === "string") &&
+    (record.companyName === null || typeof record.companyName === "string") &&
+    (record.positionTitle === null || typeof record.positionTitle === "string") &&
     typeof record.createdAt === "string" &&
     !Number.isNaN(Date.parse(record.createdAt))
   );
