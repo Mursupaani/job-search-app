@@ -216,4 +216,5 @@ SQL
     run_sql < "$repo_root/db/tests/save_job_postings.sql"
     run_sql < "$repo_root/db/tests/career_profile.sql"
     run_sql < "$repo_root/db/tests/matching.sql"
+    run_sql < "$repo_root/db/tests/job_posting_metadata.sql"
 fi

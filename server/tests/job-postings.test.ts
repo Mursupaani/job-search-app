@@ -8,6 +8,8 @@ interface SavedPosting {
   id: number;
   originalText: string;
   sourceUrl: string | null;
+  companyName: string | null;
+  positionTitle: string | null;
   createdAt: string;
 }
 
@@ -38,7 +40,9 @@ async function signInAs(username: string, email: string): Promise<string> {
   return setCookie.split(";", 1)[0];
 }
 
-function createPosting(
+function sendPostingMutation(
+  method: "POST" | "PATCH",
+  path: string,
   cookie: string | undefined,
   body: string,
   options: {
@@ -55,12 +59,37 @@ function createPosting(
   if (requestOrigin !== null) headers.set("Origin", requestOrigin);
   if (options.secFetchSite !== undefined) headers.set("Sec-Fetch-Site", options.secFetchSite);
 
-  return fetch(`${origin}/api/postings`, {
-    method: "POST",
+  return fetch(`${origin}${path}`, {
+    method,
     headers,
     body,
     signal: AbortSignal.timeout(5000),
   });
+}
+
+function createPosting(
+  cookie: string | undefined,
+  body: string,
+  options: {
+    contentType?: string | null;
+    requestOrigin?: string | null;
+    secFetchSite?: string;
+  } = {},
+) {
+  return sendPostingMutation("POST", "/api/postings", cookie, body, options);
+}
+
+function patchPosting(
+  path: string,
+  cookie: string | undefined,
+  body: string,
+  options: {
+    contentType?: string | null;
+    requestOrigin?: string | null;
+    secFetchSite?: string;
+  } = {},
+) {
+  return sendPostingMutation("PATCH", path, cookie, body, options);
 }
 
 function getPosting(path: string, cookie?: string) {
@@ -98,6 +127,8 @@ test("a signed-in account can save a posting and reopen it by ID", async () => {
   assert.equal(location, `/api/postings/${created.id}`);
   assert.equal(created.originalText, originalText);
   assert.equal(created.sourceUrl, sourceUrl);
+  assert.equal(created.companyName, null);
+  assert.equal(created.positionTitle, null);
   assert.equal(typeof created.createdAt, "string");
   assert.equal(Number.isNaN(Date.parse(created.createdAt)), false);
   assert.equal("ownerId" in created, false);
@@ -119,6 +150,8 @@ test("a signed-in account can save a posting and reopen it by ID", async () => {
   const withoutUrl = await withoutUrlResponse.json() as SavedPosting;
   assert.equal(withoutUrl.originalText, "Fictional role without a URL.");
   assert.equal(withoutUrl.sourceUrl, null);
+  assert.equal(withoutUrl.companyName, null);
+  assert.equal(withoutUrl.positionTitle, null);
 
   const reopenedWithoutUrl = await getPosting(withoutUrlLocation, cookie);
   assert.equal(reopenedWithoutUrl.status, 200);
@@ -270,14 +303,14 @@ test("postings endpoints enforce HTTP methods, content type, body size, and fiel
   assert.equal(deleteCollection.headers.get("allow"), "GET, POST");
   assertSecurityHeaders(deleteCollection.headers);
 
-  for (const method of ["POST", "DELETE"]) {
+  for (const method of ["POST", "PUT", "DELETE"]) {
     const response = await fetch(`${origin}/api/postings/1`, {
       method,
       headers: { Cookie: cookie, Origin: origin },
       signal: AbortSignal.timeout(5000),
     });
     assert.equal(response.status, 405);
-    assert.equal(response.headers.get("allow"), "GET");
+    assert.equal(response.headers.get("allow"), "GET, PATCH");
     assertSecurityHeaders(response.headers);
   }
 
@@ -340,4 +373,287 @@ test("postings endpoints enforce HTTP methods, content type, body size, and fiel
   assert.equal(trimmedUrlResponse.status, 201);
   const trimmedUrlPosting = await trimmedUrlResponse.json() as SavedPosting;
   assert.equal(trimmedUrlPosting.sourceUrl, "http://jobs.example.test/roles/2");
+});
+
+test("POST /api/postings saves trimmed optional companyName and positionTitle and rejects invalid values", async () => {
+  const cookie = await signInAs("fictional-applicant-a", "Fictional.Applicant.A@Example.test");
+
+  const createdResponse = await createPosting(
+    cookie,
+    JSON.stringify({
+      originalText: "Fictional role with metadata",
+      companyName: "  Åström & Co — Espoo  ",
+      positionTitle: "  Vanhempi kehittäjä (TypeScript)  ",
+    }),
+  );
+  assert.equal(createdResponse.status, 201);
+  const created = await createdResponse.json() as SavedPosting;
+  assert.equal(created.companyName, "Åström & Co — Espoo");
+  assert.equal(created.positionTitle, "Vanhempi kehittäjä (TypeScript)");
+
+  const reopenedResponse = await getPosting(`/api/postings/${created.id}`, cookie);
+  assert.equal(reopenedResponse.status, 200);
+  assert.deepEqual(await reopenedResponse.json(), created);
+
+  const listResponse = await getPosting("/api/postings", cookie);
+  assert.equal(listResponse.status, 200);
+  const list = await listResponse.json() as { postings: SavedPosting[] };
+  assert.deepEqual(list.postings.find((item) => item.id === created.id), created);
+
+  const max200Company = "C".repeat(200);
+  const max200Title = "T".repeat(200);
+  const boundaryResponse = await createPosting(
+    cookie,
+    JSON.stringify({
+      originalText: "Fictional boundary role",
+      companyName: max200Company,
+      positionTitle: max200Title,
+    }),
+  );
+  assert.equal(boundaryResponse.status, 201);
+  const boundary = await boundaryResponse.json() as SavedPosting;
+  assert.equal(boundary.companyName, max200Company);
+  assert.equal(boundary.positionTitle, max200Title);
+
+  for (const [companyName, positionTitle] of [
+    ["", "   "],
+    [null, null],
+  ] as const) {
+    const response = await createPosting(
+      cookie,
+      JSON.stringify({
+        originalText: "Fictional blank metadata role",
+        companyName,
+        positionTitle,
+      }),
+    );
+    assert.equal(response.status, 201);
+    const saved = await response.json() as SavedPosting;
+    assert.equal(saved.companyName, null);
+    assert.equal(saved.positionTitle, null);
+  }
+
+  for (const invalidValue of [
+    123,
+    {},
+    "a".repeat(201),
+    "Bad\u0000value",
+    "Line1\nLine2",
+    "CR\rvalue",
+    "Tab\tvalue",
+    "Del\u007fvalue",
+  ]) {
+    for (const field of ["companyName", "positionTitle"] as const) {
+      const response = await createPosting(
+        cookie,
+        JSON.stringify({ originalText: "Fictional role", [field]: invalidValue }),
+      );
+      assert.equal(response.status, 400, `expected 400 for ${field}=${JSON.stringify(invalidValue)}`);
+      assertSecurityHeaders(response.headers);
+    }
+  }
+});
+
+test("PATCH /api/postings/:id supports partial updates, clearing, auth, CSRF, validation, and owner isolation", async () => {
+  const cookieA = await signInAs("fictional-applicant-a", "Fictional.Applicant.A@Example.test");
+  const cookieB = await signInAs("fictional-applicant-b", "Fictional.Applicant.B@Example.test");
+
+  const createdAResponse = await createPosting(
+    cookieA,
+    JSON.stringify({ originalText: "Fictional role for PATCH tests" }),
+  );
+  assert.equal(createdAResponse.status, 201);
+  const createdA = await createdAResponse.json() as SavedPosting;
+  const pathA = `/api/postings/${createdA.id}`;
+
+  // Set both fields.
+  const setBothResponse = await patchPosting(
+    pathA,
+    cookieA,
+    JSON.stringify({ companyName: "  Northwind Example Oy  ", positionTitle: "  Backend Engineer  " }),
+  );
+  assert.equal(setBothResponse.status, 200);
+  assertSecurityHeaders(setBothResponse.headers);
+  const setBoth = await setBothResponse.json() as SavedPosting;
+  assert.equal(setBoth.companyName, "Northwind Example Oy");
+  assert.equal(setBoth.positionTitle, "Backend Engineer");
+  assert.equal(setBoth.originalText, createdA.originalText);
+
+  // Partial update: companyName only preserves positionTitle.
+  const updateCompanyResponse = await patchPosting(
+    pathA,
+    cookieA,
+    JSON.stringify({ companyName: "Southwind Example Oy" }),
+  );
+  assert.equal(updateCompanyResponse.status, 200);
+  const updatedCompany = await updateCompanyResponse.json() as SavedPosting;
+  assert.equal(updatedCompany.companyName, "Southwind Example Oy");
+  assert.equal(updatedCompany.positionTitle, "Backend Engineer");
+
+  // Partial update: positionTitle only preserves companyName.
+  const updateTitleResponse = await patchPosting(
+    pathA,
+    cookieA,
+    JSON.stringify({ positionTitle: "Staff Platform Engineer" }),
+  );
+  assert.equal(updateTitleResponse.status, 200);
+  const updatedTitle = await updateTitleResponse.json() as SavedPosting;
+  assert.equal(updatedTitle.companyName, "Southwind Example Oy");
+  assert.equal(updatedTitle.positionTitle, "Staff Platform Engineer");
+
+  // Clear via null and blank/whitespace strings.
+  const clearNullResponse = await patchPosting(
+    pathA,
+    cookieA,
+    JSON.stringify({ companyName: null }),
+  );
+  assert.equal(clearNullResponse.status, 200);
+  const clearedNull = await clearNullResponse.json() as SavedPosting;
+  assert.equal(clearedNull.companyName, null);
+  assert.equal(clearedNull.positionTitle, "Staff Platform Engineer");
+
+  const clearBlankResponse = await patchPosting(
+    pathA,
+    cookieA,
+    JSON.stringify({ positionTitle: "   " }),
+  );
+  assert.equal(clearBlankResponse.status, 200);
+  const clearedBlank = await clearBlankResponse.json() as SavedPosting;
+  assert.equal(clearedBlank.companyName, null);
+  assert.equal(clearedBlank.positionTitle, null);
+
+  const clearEmptyResponse = await patchPosting(
+    pathA,
+    cookieA,
+    JSON.stringify({ companyName: "", positionTitle: "" }),
+  );
+  assert.equal(clearEmptyResponse.status, 200);
+  assert.deepEqual(await clearEmptyResponse.json(), clearedBlank);
+
+  // Restore non-null values and verify GET single + list.
+  const restoreResponse = await patchPosting(
+    pathA,
+    cookieA,
+    JSON.stringify({ companyName: "Northwind Example Oy", positionTitle: "Backend Engineer" }),
+  );
+  assert.equal(restoreResponse.status, 200);
+  const restored = await restoreResponse.json() as SavedPosting;
+  const reopenedResponse = await getPosting(pathA, cookieA);
+  assert.equal(reopenedResponse.status, 200);
+  assert.deepEqual(await reopenedResponse.json(), restored);
+
+  const listAResponse = await getPosting("/api/postings", cookieA);
+  assert.equal(listAResponse.status, 200);
+  const listA = await listAResponse.json() as { postings: SavedPosting[] };
+  assert.deepEqual(listA.postings.find((item) => item.id === createdA.id), restored);
+
+  // Cross-account, missing, and invalid IDs return identical 404 responses and leave data unchanged.
+  const crossAccountPatch = await patchPosting(
+    pathA,
+    cookieB,
+    JSON.stringify({ companyName: "Intruder Corp" }),
+  );
+  const missingPatch = await patchPosting(
+    "/api/postings/999999",
+    cookieB,
+    JSON.stringify({ companyName: "Intruder Corp" }),
+  );
+  assert.equal(crossAccountPatch.status, 404);
+  assertSecurityHeaders(crossAccountPatch.headers);
+  assert.equal(missingPatch.status, 404);
+  assertSecurityHeaders(missingPatch.headers);
+  assert.deepEqual(await crossAccountPatch.json(), await missingPatch.json());
+
+  for (const invalidId of ["abc", "0", "-1", "2147483648"]) {
+    const response = await patchPosting(
+      `/api/postings/${invalidId}`,
+      cookieA,
+      JSON.stringify({ companyName: "Valid" }),
+    );
+    assert.equal(response.status, 404);
+  }
+
+  // CSRF protection on PATCH.
+  for (const [requestOrigin, secFetchSite] of [
+    [null, undefined],
+    ["https://other.example.test", undefined],
+    [origin, "cross-site"],
+    [origin, "same-site"],
+    [origin, "none"],
+  ] as const) {
+    const response = await patchPosting(
+      pathA,
+      cookieA,
+      JSON.stringify({ companyName: "CSRF Attempt" }),
+      { requestOrigin, secFetchSite },
+    );
+    assert.equal(response.status, 403);
+    assertSecurityHeaders(response.headers);
+  }
+
+  // Verify posting A was untouched by cross-account and CSRF attempts.
+  const untouchedResponse = await getPosting(pathA, cookieA);
+  assert.equal(untouchedResponse.status, 200);
+  assert.deepEqual(await untouchedResponse.json(), restored);
+
+  // Media type, body size, and payload validation.
+  const wrongType = await patchPosting(pathA, cookieA, JSON.stringify({ companyName: "X" }), {
+    contentType: "text/plain",
+  });
+  assert.equal(wrongType.status, 415);
+  assertSecurityHeaders(wrongType.headers);
+
+  const tooLarge = await patchPosting(
+    pathA,
+    cookieA,
+    JSON.stringify({ companyName: "x".repeat(65536) }),
+  );
+  assert.equal(tooLarge.status, 413);
+  assertSecurityHeaders(tooLarge.headers);
+
+  for (const badBody of [
+    "{",
+    "[]",
+    JSON.stringify({}),
+    JSON.stringify({ originalText: "Should not update" }),
+    JSON.stringify({ companyName: "Ok", originalText: "Should not update" }),
+    JSON.stringify({ companyName: 123 }),
+    JSON.stringify({ positionTitle: {} }),
+    JSON.stringify({ companyName: "a".repeat(201) }),
+    JSON.stringify({ positionTitle: "a".repeat(201) }),
+    JSON.stringify({ companyName: "Bad\u0000name" }),
+    JSON.stringify({ companyName: "Line1\nLine2" }),
+    JSON.stringify({ positionTitle: "Tab\there" }),
+    JSON.stringify({ positionTitle: "Del\u007fchar" }),
+  ]) {
+    const response = await patchPosting(pathA, cookieA, badBody);
+    assert.equal(response.status, 400, `expected 400 for PATCH body ${badBody.slice(0, 60)}`);
+    assertSecurityHeaders(response.headers);
+  }
+
+  // Unauthenticated probes consistently get 401 before origin/type/body/id checks.
+  for (const [path, options, body] of [
+    [pathA, {}, JSON.stringify({ companyName: "Unauth" })],
+    [pathA, { requestOrigin: null }, JSON.stringify({ companyName: "Unauth" })],
+    [pathA, { contentType: "text/plain" }, "not-json"],
+    ["/api/postings/abc", {}, "{"],
+  ] as const) {
+    const response = await patchPosting(path, undefined, body, options);
+    assert.equal(response.status, 401);
+    assertSecurityHeaders(response.headers);
+  }
+
+  // Revoked session after sign-out gets 401.
+  const tempCookie = await signInAs("fictional-applicant-b", "Fictional.Applicant.B@Example.test");
+  const signOutResponse = await fetch(`${origin}/auth/sign-out`, {
+    method: "POST",
+    headers: { Cookie: tempCookie, Origin: origin },
+    redirect: "manual",
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(signOutResponse.status, 303);
+  assert.equal(
+    (await patchPosting(pathA, tempCookie, JSON.stringify({ companyName: "After sign-out" }))).status,
+    401,
+  );
 });

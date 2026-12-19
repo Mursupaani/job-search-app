@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createPosting, getPosting, listPostings, signIn } from "../src/api.ts";
+import { createPosting, getPosting, listPostings, signIn, updatePosting } from "../src/api.ts";
 import {
   countPostingStats,
   filterPostings,
+  formatPostingHeading,
+  formatPostingListSnippet,
   formatPostingPreview,
   formatPostingSnippet,
   formatRelativePostingDate,
   formatSourceHostname,
   isSavedPosting,
+  maxPostingMetadataLength,
   parseSafeSourceUrl,
   validatePostingDraft,
+  validatePostingMetadata,
 } from "../src/postings.ts";
 
 test("parseSafeSourceUrl accepts http/https URLs and rejects unsafe schemes, control chars, or oversized URLs", () => {
@@ -41,41 +45,85 @@ test("parseSafeSourceUrl accepts http/https URLs and rejects unsafe schemes, con
   }
 });
 
-test("validatePostingDraft preserves verbatim text, trims optional http/https URLs, and rejects invalid drafts", () => {
+test("validatePostingDraft preserves verbatim text, trims optional http/https URLs and metadata, and rejects invalid drafts", () => {
   const withUrl = validatePostingDraft(
     "  Line 1\n\n  Line 2  ",
     "  https://jobs.example.test/roles/1  ",
+    "  Backend Engineer  ",
+    "  Northwind Example Oy  ",
   );
   assert.deepEqual(withUrl, {
     ok: true,
     originalText: "  Line 1\n\n  Line 2  ",
     sourceUrl: "https://jobs.example.test/roles/1",
+    positionTitle: "Backend Engineer",
+    companyName: "Northwind Example Oy",
   });
 
-  const withoutUrl = validatePostingDraft("Role description", "   ");
+  const withoutUrl = validatePostingDraft("Role description", "   ", "  ", "");
   assert.deepEqual(withoutUrl, {
     ok: true,
     originalText: "Role description",
     sourceUrl: null,
+    positionTitle: null,
+    companyName: null,
   });
 
-  for (const [text, url] of [
-    ["", ""],
-    ["  \n\t ", ""],
-    ["Role\u0000text", ""],
-    ["Role text", " \n "],
-    ["Role text", "https://jobs.example.test/\n1"],
-    ["Role text", "javascript:alert(1)"],
-    ["Role text", "ftp://jobs.example.test/1"],
-    ["Role text", "not-a-url"],
-    ["Role text", `https://jobs.example.test/${"a".repeat(2048)}`],
+  for (const [text, url, title, company] of [
+    ["", "", "", ""],
+    ["  \n\t ", "", "", ""],
+    ["Role\u0000text", "", "", ""],
+    ["Role text", " \n ", "", ""],
+    ["Role text", "https://jobs.example.test/\n1", "", ""],
+    ["Role text", "javascript:alert(1)", "", ""],
+    ["Role text", "ftp://jobs.example.test/1", "", ""],
+    ["Role text", "not-a-url", "", ""],
+    ["Role text", `https://jobs.example.test/${"a".repeat(2048)}`, "", ""],
+    ["Role text", "", "Title\nLine2", ""],
+    ["Role text", "", "a".repeat(maxPostingMetadataLength + 1), ""],
+    ["Role text", "", "", "Company\tInc"],
+    ["Role text", "", "", "b".repeat(maxPostingMetadataLength + 1)],
   ] as const) {
-    const result = validatePostingDraft(text, url);
-    assert.equal(result.ok, false, `expected invalid for (${JSON.stringify(text)}, ${JSON.stringify(url)})`);
+    const result = validatePostingDraft(text, url, title, company);
+    assert.equal(result.ok, false, `expected invalid for (${JSON.stringify(text)}, ${JSON.stringify(url)}, ${JSON.stringify(title)}, ${JSON.stringify(company)})`);
     if (!result.ok) {
       assert.ok(result.error.length > 0);
     }
   }
+});
+
+test("validatePostingMetadata trims, normalizes blanks to null, and reports separate fieldErrors", () => {
+  assert.deepEqual(
+    validatePostingMetadata("  Åström Developer  ", "  Åström & Co — Espoo  "),
+    {
+      ok: true,
+      positionTitle: "Åström Developer",
+      companyName: "Åström & Co — Espoo",
+    },
+  );
+  assert.deepEqual(validatePostingMetadata("   ", ""), {
+    ok: true,
+    positionTitle: null,
+    companyName: null,
+  });
+  assert.deepEqual(
+    validatePostingMetadata("a".repeat(maxPostingMetadataLength), "b".repeat(maxPostingMetadataLength)),
+    {
+      ok: true,
+      positionTitle: "a".repeat(maxPostingMetadataLength),
+      companyName: "b".repeat(maxPostingMetadataLength),
+    },
+  );
+
+  const invalidBoth = validatePostingMetadata("Bad\ntitle", "c".repeat(maxPostingMetadataLength + 1));
+  assert.deepEqual(invalidBoth, {
+    ok: false,
+    error: "Position title cannot include control characters.",
+    fieldErrors: {
+      positionTitle: "Position title cannot include control characters.",
+      companyName: `Company name must be at most ${maxPostingMetadataLength} characters.`,
+    },
+  });
 });
 
 test("validatePostingDraft reports fieldErrors separately for originalText and sourceUrl", () => {
@@ -120,6 +168,8 @@ test("isSavedPosting validates API posting records", () => {
       id: 12,
       originalText: "Fictional role",
       sourceUrl: "https://jobs.example.test/roles/12",
+      companyName: "Northwind Example Oy",
+      positionTitle: "Backend Engineer",
       createdAt: "2026-12-14T18:00:00.000Z",
     }),
     true,
@@ -129,6 +179,8 @@ test("isSavedPosting validates API posting records", () => {
       id: 13,
       originalText: "Fictional role without URL",
       sourceUrl: null,
+      companyName: null,
+      positionTitle: null,
       createdAt: "2026-12-14T18:05:00.000Z",
     }),
     true,
@@ -138,11 +190,15 @@ test("isSavedPosting validates API posting records", () => {
     null,
     [],
     {},
-    { id: 0, originalText: "x", sourceUrl: null, createdAt: "2026-12-14T18:00:00.000Z" },
-    { id: 1.5, originalText: "x", sourceUrl: null, createdAt: "2026-12-14T18:00:00.000Z" },
-    { id: 1, originalText: 42, sourceUrl: null, createdAt: "2026-12-14T18:00:00.000Z" },
-    { id: 1, originalText: "x", sourceUrl: 42, createdAt: "2026-12-14T18:00:00.000Z" },
-    { id: 1, originalText: "x", sourceUrl: null, createdAt: "not-a-date" },
+    { id: 0, originalText: "x", sourceUrl: null, companyName: null, positionTitle: null, createdAt: "2026-12-14T18:00:00.000Z" },
+    { id: 1.5, originalText: "x", sourceUrl: null, companyName: null, positionTitle: null, createdAt: "2026-12-14T18:00:00.000Z" },
+    { id: 1, originalText: 42, sourceUrl: null, companyName: null, positionTitle: null, createdAt: "2026-12-14T18:00:00.000Z" },
+    { id: 1, originalText: "x", sourceUrl: 42, companyName: null, positionTitle: null, createdAt: "2026-12-14T18:00:00.000Z" },
+    { id: 1, originalText: "x", sourceUrl: null, positionTitle: null, createdAt: "2026-12-14T18:00:00.000Z" },
+    { id: 1, originalText: "x", sourceUrl: null, companyName: 42, positionTitle: null, createdAt: "2026-12-14T18:00:00.000Z" },
+    { id: 1, originalText: "x", sourceUrl: null, companyName: null, createdAt: "2026-12-14T18:00:00.000Z" },
+    { id: 1, originalText: "x", sourceUrl: null, companyName: null, positionTitle: 42, createdAt: "2026-12-14T18:00:00.000Z" },
+    { id: 1, originalText: "x", sourceUrl: null, companyName: null, positionTitle: null, createdAt: "not-a-date" },
   ]) {
     assert.equal(isSavedPosting(invalid), false);
   }
@@ -177,11 +233,18 @@ test("createPosting sends same-origin JSON and handles 201, 400, 413, and 401 re
     id: 7,
     originalText: "  Role line 1\nLine 2  ",
     sourceUrl: "https://jobs.example.test/roles/7",
+    companyName: "Northwind Example Oy",
+    positionTitle: "Backend Engineer",
     createdAt: "2026-12-14T18:10:00.000Z",
   };
 
   const created = await createPosting(
-    { originalText: samplePosting.originalText, sourceUrl: samplePosting.sourceUrl },
+    {
+      originalText: samplePosting.originalText,
+      sourceUrl: samplePosting.sourceUrl,
+      companyName: samplePosting.companyName,
+      positionTitle: samplePosting.positionTitle,
+    },
     async (input, init) => {
       calls.push({ url: String(input), init });
       return new Response(JSON.stringify(samplePosting), {
@@ -202,6 +265,8 @@ test("createPosting sends same-origin JSON and handles 201, 400, 413, and 401 re
     JSON.stringify({
       originalText: "  Role line 1\nLine 2  ",
       sourceUrl: "https://jobs.example.test/roles/7",
+      companyName: "Northwind Example Oy",
+      positionTitle: "Backend Engineer",
     }),
   );
 
@@ -249,12 +314,16 @@ test("listPostings fetches same-origin postings newest-first and handles 401 or 
     id: 9,
     originalText: "Newer role",
     sourceUrl: null,
+    companyName: "Northwind Example Oy",
+    positionTitle: "Newer Engineer",
     createdAt: "2026-12-14T18:20:00.000Z",
   };
   const older = {
     id: 8,
     originalText: "Older role",
     sourceUrl: "https://jobs.example.test/roles/8",
+    companyName: null,
+    positionTitle: null,
     createdAt: "2026-12-14T18:10:00.000Z",
   };
 
@@ -296,6 +365,8 @@ test("getPosting fetches one posting by ID and handles 404, 401, and malformed p
     id: 42,
     originalText: "Detailed posting\nWith multiple lines",
     sourceUrl: "https://jobs.example.test/roles/42",
+    companyName: "Southwind Example Oy",
+    positionTitle: "Platform Engineer",
     createdAt: "2026-12-14T18:30:00.000Z",
   };
 
@@ -339,13 +410,137 @@ test("getPosting fetches one posting by ID and handles 404, 401, and malformed p
   );
 });
 
-test("postings UI helpers format snippets, hostnames, relative dates, counts, and search filters", () => {
+test("updatePosting sends same-origin PATCH and handles 200, 400, 404, 401, and malformed payloads", async () => {
+  const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+  const updatedPosting = {
+    id: 42,
+    originalText: "Detailed posting\nWith multiple lines",
+    sourceUrl: "https://jobs.example.test/roles/42",
+    companyName: "Northwind Example Oy",
+    positionTitle: null,
+    createdAt: "2026-12-14T18:30:00.000Z",
+  };
+
+  const updated = await updatePosting(
+    42,
+    { companyName: "Northwind Example Oy", positionTitle: null },
+    async (input, init) => {
+      calls.push({ url: String(input), init });
+      return new Response(JSON.stringify(updatedPosting), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+  );
+  assert.deepEqual(updated, { status: "updated", posting: updatedPosting });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "/api/postings/42");
+  assert.equal(calls[0].init?.method, "PATCH");
+  assert.equal(calls[0].init?.mode, "same-origin");
+  assert.equal(calls[0].init?.redirect, "error");
+  assert.deepEqual(calls[0].init?.headers, { "Content-Type": "application/json" });
+  assert.equal(
+    calls[0].init?.body,
+    JSON.stringify({ companyName: "Northwind Example Oy", positionTitle: null }),
+  );
+
+  const jsonBadRequest = await updatePosting(
+    42,
+    { companyName: "Bad\nName" },
+    async () =>
+      new Response(JSON.stringify({ error: "Invalid companyName" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      }),
+  );
+  assert.deepEqual(jsonBadRequest, {
+    status: "validation-error",
+    message: "Invalid companyName",
+  });
+
+  const nonJsonBadRequest = await updatePosting(
+    42,
+    { companyName: "Bad" },
+    async () => new Response("Bad request", { status: 400 }),
+  );
+  assert.equal(nonJsonBadRequest.status, "validation-error");
+  if (nonJsonBadRequest.status === "validation-error") {
+    assert.ok(nonJsonBadRequest.message.length > 0);
+  }
+
+  const notFound = await updatePosting(
+    999,
+    { companyName: "Missing" },
+    async () => new Response(JSON.stringify({ error: "Posting not found" }), { status: 404 }),
+  );
+  assert.deepEqual(notFound, { status: "not-found" });
+
+  const unauthenticated = await updatePosting(
+    42,
+    { companyName: "Unauth" },
+    async () => new Response(JSON.stringify({ error: "Sign in first" }), { status: 401 }),
+  );
+  assert.deepEqual(unauthenticated, { status: "unauthenticated" });
+
+  await assert.rejects(
+    () =>
+      updatePosting(
+        42,
+        { companyName: "Ok" },
+        async () =>
+          new Response(JSON.stringify({ id: 42, originalText: "x" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    /Unexpected update posting response/,
+  );
+});
+
+test("postings UI helpers format headings, snippets, hostnames, relative dates, counts, and search filters", () => {
   assert.equal(formatPostingSnippet("Single line only"), "");
   assert.equal(
     formatPostingSnippet("Senior Backend Engineer\n\nHelsinki · Hybrid\nBuild TypeScript APIs"),
     "Helsinki · Hybrid · Build TypeScript APIs",
   );
   assert.equal(formatPostingSnippet("Title\n" + "a".repeat(20), 10), "aaaaaaaaaa…");
+
+  assert.equal(
+    formatPostingHeading({ positionTitle: "Platform Engineer", originalText: "Fallback line" }),
+    "Platform Engineer",
+  );
+  assert.equal(
+    formatPostingHeading({ positionTitle: null, originalText: "Fallback first line\nDetails" }),
+    "Fallback first line",
+  );
+  assert.equal(
+    formatPostingListSnippet({
+      positionTitle: "Backend Engineer",
+      originalText: "backend engineer\nHelsinki · Remote\nNode & PostgreSQL",
+    }),
+    "Helsinki · Remote · Node & PostgreSQL",
+  );
+  assert.equal(
+    formatPostingListSnippet({
+      positionTitle: "Staff Engineer",
+      originalText: "We are hiring\nHelsinki · Hybrid",
+    }),
+    "We are hiring · Helsinki · Hybrid",
+  );
+  assert.equal(
+    formatPostingListSnippet({
+      positionTitle: "Only Title",
+      originalText: "Only Title",
+    }),
+    "",
+  );
+  assert.equal(
+    formatPostingListSnippet({
+      positionTitle: null,
+      originalText: "First Line\nSecond Line",
+    }),
+    "Second Line",
+  );
 
   assert.equal(formatSourceHostname("https://www.jobs.example.test/roles/1"), "jobs.example.test");
   assert.equal(formatSourceHostname("javascript:alert(1)"), null);
@@ -367,17 +562,23 @@ test("postings UI helpers format snippets, hostnames, relative dates, counts, an
       id: 1,
       originalText: "Frontend Engineer\nReact and Tailwind",
       sourceUrl: "https://jobs.example.test/fe",
+      companyName: "Northwind Example Oy",
+      positionTitle: "Senior UI Developer",
       createdAt: "2026-12-19T10:00:00.000Z",
     },
     {
       id: 2,
       originalText: "Backend Engineer\nNode and PostgreSQL",
       sourceUrl: "https://careers.other.test/be",
+      companyName: "Southwind Lab",
+      positionTitle: "API Architect",
       createdAt: "2026-12-19T09:00:00.000Z",
     },
   ];
   assert.deepEqual(filterPostings(sample, "").map((p) => p.id), [1, 2]);
   assert.deepEqual(filterPostings(sample, "tailwind").map((p) => p.id), [1]);
   assert.deepEqual(filterPostings(sample, "other.test").map((p) => p.id), [2]);
+  assert.deepEqual(filterPostings(sample, "northwind").map((p) => p.id), [1]);
+  assert.deepEqual(filterPostings(sample, "api architect").map((p) => p.id), [2]);
   assert.deepEqual(filterPostings(sample, "rust"), []);
 });
