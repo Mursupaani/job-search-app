@@ -175,6 +175,24 @@ test("buildCanonicalRedactedPayload produces deterministic SHA-256 hash", () => 
   assert.notDeepEqual(first.payloadHash, changed.payloadHash);
 });
 
+test("keep_safe applies only to the reviewed occurrence, not identical text elsewhere", () => {
+  const known = buildKnownRedactionEntities(sampleProfile);
+  const initial = redactFreeText("Order ref 1234567 is fine. Call me back on 1234567 today.", known, []);
+  const digitSpans = initial.uncertainSpans.filter((s) => s.kind === "digits");
+  assert.equal(digitSpans.length, 2);
+
+  const afterFirst = applySpanResolutions(
+    initial.redactedText,
+    known,
+    [{ spanId: digitSpans[0].id, action: "keep_safe" }],
+    [],
+  );
+  const remaining = afterFirst.uncertainSpans.filter((s) => s.kind === "digits");
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].start, digitSpans[1].start);
+  assert.equal(afterFirst.needsCleanExcerpt, true);
+});
+
 test("redactFreeText never flags partial tokens inside its own [REDACTED_*] placeholders", () => {
   const trickyProfile = {
     ...sampleProfile,

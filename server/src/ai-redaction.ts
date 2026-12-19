@@ -243,12 +243,22 @@ function collectPlaceholderRanges(text: string): Array<{ start: number; end: num
   return ranges;
 }
 
+/**
+ * Identifies one exact occurrence of a flagged string by its text plus the
+ * characters around it, so keeping one occurrence safe never clears another.
+ */
+function keepSafeKey(text: string, start: number, end: number): string {
+  const before = text.slice(Math.max(0, start - 16), start);
+  const after = text.slice(end, end + 16);
+  return `${before}\u0000${text.slice(start, end)}\u0000${after}`.toLowerCase();
+}
+
 function detectUncertainSpans(
   text: string,
   known: KnownRedactionEntities,
   keptSafeTexts: string[],
 ): UncertainSpan[] {
-  const keptSet = new Set(keptSafeTexts.map((item) => item.trim().toLowerCase()));
+  const keptSet = new Set(keptSafeTexts);
   const usedRanges: Array<{ start: number; end: number }> = collectPlaceholderRanges(text);
   const spans: UncertainSpan[] = [];
 
@@ -267,7 +277,8 @@ function detectUncertainSpans(
       if (value.trim() === "" || overlaps(start, end, usedRanges)) {
         continue;
       }
-      if (keptSet.has(value.trim().toLowerCase())) {
+      if (keptSet.has(keepSafeKey(text, start, end))) {
+        usedRanges.push({ start, end });
         continue;
       }
       usedRanges.push({ start, end });
@@ -381,7 +392,7 @@ export function applySpanResolutions(
 ): RedactionResult {
   const currentSpans = detectUncertainSpans(currentRedactedText, known, previouslyKeptSafe);
   const byId = new Map(currentSpans.map((span) => [span.id, span]));
-  const keptSet = new Set(previouslyKeptSafe.map((value) => value.trim()));
+  const keptSet = new Set(previouslyKeptSafe);
 
   const edits: Array<{ start: number; end: number; replacement: string }> = [];
   for (const resolution of resolutions) {
@@ -390,7 +401,7 @@ export function applySpanResolutions(
       continue;
     }
     if (resolution.action === "keep_safe") {
-      keptSet.add(span.text.trim());
+      keptSet.add(keepSafeKey(currentRedactedText, span.start, span.end));
     } else if (resolution.action === "remove") {
       edits.push({ start: span.start, end: span.end, replacement: "" });
     } else if (resolution.action === "edit") {

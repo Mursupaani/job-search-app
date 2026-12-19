@@ -322,7 +322,7 @@ export async function handleAiRequest(
 
           await recheckQueuedRequests(db, {
             accountId: account.accountId,
-            queueStatuses: ["queued_budget", "queued_pricing"],
+            queueStatuses: ["queued_budget", "queued_pricing", "queued_fx"],
           });
           const usage = await getAccountMonthlyUsage(db, account.accountId);
           return {
@@ -373,7 +373,7 @@ export async function handleAiRequest(
         if (!Number.isInteger(rawMaxTokens) || rawMaxTokens < 1 || rawMaxTokens > 64) {
           return { status: 400, body: { error: "Gateway test maxOutputTokens must be an integer between 1 and 64." } };
         }
-        const includeConfirmedProfile = Boolean(body.includeConfirmedProfile);
+        const includeConfirmedProfile = body.includeConfirmedProfile === true;
 
         const created = await createAiRequest({
           accountId: account.accountId,
@@ -642,7 +642,9 @@ export async function handleAdminAiRequest(
            WHERE id = 1`,
           [cap.amount, cap.currency],
         );
-        await recheckQueuedRequests(db, { queueStatuses: ["queued_budget"] });
+        await recheckQueuedRequests(db, {
+          queueStatuses: ["queued_budget", "queued_pricing", "queued_fx"],
+        });
         return { status: 200, body: { appStatus: await getAppAiStatus(db) } };
       }
 
