@@ -789,10 +789,11 @@ new service directories when their implementation is needed.
   silently until clean), and a formal human **Approve** review on GitHub
   before merging:
   - **Tier 1 (High-stakes security & process gates — separate PR + human deep
-    review):** authentication and sessions; live paid Gemini API dispatch and
-    PII redaction; encryption and secrets; Docker and runtime-image isolation;
-    edits to `AGENTS.md`, `.agents/skills/`, or `.github/workflows/`; and
-    pre-real-data / deployment checkpoints.
+    review):** authentication and sessions; live paid Gemini API dispatch,
+    spending caps, and PII redaction; encryption and secrets; upload/preview
+    sandboxing; Docker and runtime-image isolation; edits to `AGENTS.md`,
+    `.agents/skills/`, or `.github/workflows/`; and pre-real-data / deployment
+    checkpoints.
   - **Tier 2 (Standard vertical-slice features — live sign-off, no routine
     human diff reading):** routine feature DB migrations, authenticated API
     routes, domain/scoring logic, UI views, refactors, tests, and supporting
