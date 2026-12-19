@@ -15,7 +15,9 @@ import {
   formatWeightConflictMessage,
   formatWeightConflictsSummary,
   fromInterviewDraftPayload,
+  getInterviewQuestions,
   getStepsForScope,
+  resolveInterviewQuestionId,
   isConfirmInterviewResponse,
   isInterviewDraftPayload,
   isMatchingBundle,
@@ -641,4 +643,52 @@ test("findConflictingSuggestedPreference matches existing IDs and rolled-back ne
     maxAllowedMultiplier: 2,
   };
   assert.equal(findConflictingSuggestedPreference(suggestions, unmatchedConflict), undefined);
+});
+
+test("getInterviewQuestions builds dynamic single-question sequence and persists exact question in draft", () => {
+  const skillsAnswers = createInitialInterviewAnswers("skills");
+  const skillsQuestions = getInterviewQuestions("skills", skillsAnswers);
+  assert.deepEqual(
+    skillsQuestions.map((q) => q.id),
+    ["skills_preset", "skills_tuning", "review"],
+  );
+
+  // Conditional unsure follow-up appears only when preset === "unsure".
+  const interestsAnswers = createInitialInterviewAnswers("interests");
+  const baseInterestsIds = getInterviewQuestions("interests", interestsAnswers).map((q) => q.id);
+  assert.equal(baseInterestsIds.includes("interests_unsure_followup"), false);
+  interestsAnswers.interestsPreset = "unsure";
+  const unsureInterestsIds = getInterviewQuestions("interests", interestsAnswers).map((q) => q.id);
+  assert.equal(unsureInterestsIds.includes("interests_unsure_followup"), true);
+
+  // Exact-question draft round-trip.
+  const fullAnswers = createInitialInterviewAnswers("full");
+  fullAnswers.practicalPreset = "unsure";
+  const targetQuestionId = "practical_commute";
+  const body = toInterviewDraftBody("full", "practical_fit", fullAnswers, targetQuestionId);
+  assert.equal(body.answers.currentQuestionId, targetQuestionId);
+
+  const restored = fromInterviewDraftPayload({
+    draft: body,
+    updatedAt: "2026-12-19T12:00:00.000Z",
+  });
+  assert.equal(restored.scope, "full");
+  assert.equal(restored.currentStep, "practical_fit");
+  assert.equal(restored.currentQuestionId, targetQuestionId);
+
+  // Legacy draft without currentQuestionId falls back to the first question of currentStep.
+  const legacyBody = toInterviewDraftBody("full", "interests", fullAnswers);
+  assert.equal(legacyBody.answers.currentQuestionId, undefined);
+  const legacyRestored = fromInterviewDraftPayload({
+    draft: legacyBody,
+    updatedAt: "2026-12-19T12:00:00.000Z",
+  });
+  assert.equal(legacyRestored.currentStep, "interests");
+  assert.equal(legacyRestored.currentQuestionId, "interests_preset");
+
+  // Unknown question ID falls back safely.
+  assert.equal(
+    resolveInterviewQuestionId("full", "practical_fit", fullAnswers, "removed_question"),
+    "practical_preset",
+  );
 });

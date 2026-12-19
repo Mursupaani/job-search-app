@@ -1299,6 +1299,171 @@ export function getStepsForScope(scope: InterviewScope): InterviewStepId[] {
   return ["skills", "interests", "practical_fit", "review"];
 }
 
+export interface InterviewQuestionDescriptor {
+  id: string;
+  section: InterviewStepId;
+  title: string;
+  subtitle?: string;
+}
+
+/** Builds the dynamic flat 1-question-at-a-time sequence for the active interview scope and answers. */
+export function getInterviewQuestions(
+  scope: InterviewScope,
+  answers: InterviewAnswers,
+): InterviewQuestionDescriptor[] {
+  const questions: InterviewQuestionDescriptor[] = [];
+  const steps = getStepsForScope(scope);
+
+  if (steps.includes("skills")) {
+    questions.push({
+      id: "skills_preset",
+      section: "skills",
+      title: "Skills match threshold",
+      subtitle: "How closely should a job's skills match your approved profile to qualify automatically?",
+    });
+    questions.push({
+      id: "skills_tuning",
+      section: "skills",
+      title:
+        answers.skillsPreset === "unsure"
+          ? "Clarify skills threshold & weights"
+          : "Essential vs. bonus skill weights",
+      subtitle: "Fine-tune partial credit and how heavily essential requirements weigh compared to bonus skills.",
+    });
+  }
+
+  if (steps.includes("interests")) {
+    questions.push({
+      id: "interests_preset",
+      section: "interests",
+      title: "Interests match threshold",
+      subtitle: "How closely should a role align with your day-to-day, role, team, and industry interests?",
+    });
+    if (answers.interestsPreset === "unsure") {
+      questions.push({
+        id: "interests_unsure_followup",
+        section: "interests",
+        title: "Selectivity for Interests",
+        subtitle: "Pick the approach that best matches your current job search.",
+      });
+    }
+    questions.push({
+      id: "interests_dimensions",
+      section: "interests",
+      title: "Interests dimension priorities",
+      subtitle: "Choose how strongly each of the 4 interest dimensions contributes to the Interests score.",
+    });
+    for (const q of INTERVIEW_INTEREST_QUESTIONS) {
+      questions.push({
+        id: `interest_q:${q.key}`,
+        section: "interests",
+        title: q.prompt,
+        subtitle: POOL_META[q.pool].label,
+      });
+    }
+  }
+
+  if (steps.includes("practical_fit")) {
+    questions.push({
+      id: "practical_preset",
+      section: "practical_fit",
+      title: "Practical fit threshold",
+      subtitle: "How closely must pay, location, work arrangement, language, and contract terms match?",
+    });
+    if (answers.practicalPreset === "unsure") {
+      questions.push({
+        id: "practical_unsure_followup",
+        section: "practical_fit",
+        title: "Practical flexibility",
+        subtitle: "Help us suggest a starting minimum for Practical fit.",
+      });
+    }
+    questions.push({
+      id: "practical_salary",
+      section: "practical_fit",
+      title: "Base salary target",
+      subtitle: "How important is meeting your target compensation?",
+    });
+    questions.push({
+      id: "practical_work_arrangement",
+      section: "practical_fit",
+      title: "Work arrangement",
+      subtitle: "Choose your preference for remote, hybrid, or on-site work.",
+    });
+    questions.push({
+      id: "practical_commute",
+      section: "practical_fit",
+      title: "Location & commute time",
+      subtitle: "How important is keeping your commute short?",
+    });
+    questions.push({
+      id: "practical_languages",
+      section: "practical_fit",
+      title: "Working languages",
+      subtitle: "How important is matching your preferred team language(s)?",
+    });
+    questions.push({
+      id: "practical_contract",
+      section: "practical_fit",
+      title: "Contract type",
+      subtitle: "Permanent role preference vs. open to fixed-term contracts.",
+    });
+    questions.push({
+      id: "practical_seniority",
+      section: "practical_fit",
+      title: "Target seniority",
+      subtitle: "Which role seniority levels are you targeting?",
+    });
+    questions.push({
+      id: "practical_travel",
+      section: "practical_fit",
+      title: "Business travel",
+      subtitle: "Do you prefer roles with minimal work travel?",
+    });
+    questions.push({
+      id: "practical_benefits_mode",
+      section: "practical_fit",
+      title: "Benefits & perks scoring mode",
+      subtitle: "Choose whether perks act as a capped bonus or share weight with core practical criteria.",
+    });
+    for (const q of INTERVIEW_BENEFIT_QUESTIONS) {
+      questions.push({
+        id: `benefit_q:${q.key}`,
+        section: "practical_fit",
+        title: q.prompt,
+        subtitle: "Benefits & perks",
+      });
+    }
+  }
+
+  questions.push({
+    id: "review",
+    section: "review",
+    title: "Review & confirm suggestions",
+    subtitle: "Compare every suggested change against your current saved settings before applying.",
+  });
+
+  return questions;
+}
+
+/** Resolves a saved question ID against the active sequence, falling back to the first question of currentStep. */
+export function resolveInterviewQuestionId(
+  scope: InterviewScope,
+  currentStep: InterviewStepId,
+  answers: InterviewAnswers,
+  rawQuestionId: unknown,
+): string {
+  const questions = getInterviewQuestions(scope, answers);
+  if (typeof rawQuestionId === "string" && rawQuestionId.trim() !== "") {
+    const match = questions.find((q) => q.id === rawQuestionId.trim());
+    if (match) {
+      return match.id;
+    }
+  }
+  const firstInStep = questions.find((q) => q.section === currentStep);
+  return firstInStep ? firstInStep.id : questions[0].id;
+}
+
 export function createInitialInterviewAnswers(_scope: InterviewScope): InterviewAnswers {
   const scaleResponses: Record<string, InterviewScaleAnswer> = {};
   for (const q of [...INTERVIEW_INTEREST_QUESTIONS, ...INTERVIEW_BENEFIT_QUESTIONS]) {
@@ -2059,56 +2224,62 @@ export function toInterviewDraftBody(
   scope: InterviewScope,
   currentStep: InterviewStepId,
   answers: InterviewAnswers,
+  currentQuestionId?: string,
 ): InterviewDraftRequestBody {
   // Keep draft JSON shallow (depth <= 3) and strip any control characters.
   const sanitizedScales: Record<string, InterviewScaleAnswer> = {};
   for (const [k, v] of Object.entries(answers.scaleResponses)) {
     sanitizedScales[sanitizeSingleLineText(k)] = v;
   }
+  const answerPayload: Record<string, unknown> = {
+    skillsPreset: answers.skillsPreset,
+    skillsFollowupStrictness: answers.skillsFollowupStrictness,
+    skillsFollowupPartial: answers.skillsFollowupPartial,
+    skillsRatio: answers.skillsRatio,
+    interestsPreset: answers.interestsPreset,
+    interestsFollowupOpenness: answers.interestsFollowupOpenness,
+    dimensionDayToDay: answers.dimensionDayToDay,
+    dimensionRole: answers.dimensionRole,
+    dimensionCompany: answers.dimensionCompany,
+    dimensionIndustry: answers.dimensionIndustry,
+    practicalPreset: answers.practicalPreset,
+    practicalFollowupOpenness: answers.practicalFollowupOpenness,
+    salaryScale: answers.salaryScale,
+    salaryTarget: sanitizeSingleLineText(answers.salaryTarget),
+    salaryZero: sanitizeSingleLineText(answers.salaryZero),
+    salaryUnit: sanitizeSingleLineText(answers.salaryUnit),
+    workArrangementScale: answers.workArrangementScale,
+    workArrangementChoice: answers.workArrangementChoice,
+    unclearHybridOfficePolicy: answers.unclearHybridOfficePolicy,
+    commuteScale: answers.commuteScale,
+    commuteTarget: sanitizeSingleLineText(answers.commuteTarget),
+    commuteZero: sanitizeSingleLineText(answers.commuteZero),
+    languagesScale: answers.languagesScale,
+    languagesNotes: sanitizeSingleLineText(answers.languagesNotes),
+    contractScale: answers.contractScale,
+    contractChoice: answers.contractChoice,
+    seniorityScale: answers.seniorityScale,
+    seniorityChoice: answers.seniorityChoice,
+    travelScale: answers.travelScale,
+    benefitsMode: answers.benefitsMode,
+    benefitsMaxBonus: sanitizeSingleLineText(answers.benefitsMaxBonus),
+    scaleResponses: sanitizedScales,
+  };
+  if (typeof currentQuestionId === "string" && currentQuestionId.trim() !== "") {
+    answerPayload.currentQuestionId = sanitizeSingleLineText(currentQuestionId);
+  }
   return {
     version: 1,
     scope,
     currentStep,
-    answers: {
-      skillsPreset: answers.skillsPreset,
-      skillsFollowupStrictness: answers.skillsFollowupStrictness,
-      skillsFollowupPartial: answers.skillsFollowupPartial,
-      skillsRatio: answers.skillsRatio,
-      interestsPreset: answers.interestsPreset,
-      interestsFollowupOpenness: answers.interestsFollowupOpenness,
-      dimensionDayToDay: answers.dimensionDayToDay,
-      dimensionRole: answers.dimensionRole,
-      dimensionCompany: answers.dimensionCompany,
-      dimensionIndustry: answers.dimensionIndustry,
-      practicalPreset: answers.practicalPreset,
-      practicalFollowupOpenness: answers.practicalFollowupOpenness,
-      salaryScale: answers.salaryScale,
-      salaryTarget: sanitizeSingleLineText(answers.salaryTarget),
-      salaryZero: sanitizeSingleLineText(answers.salaryZero),
-      salaryUnit: sanitizeSingleLineText(answers.salaryUnit),
-      workArrangementScale: answers.workArrangementScale,
-      workArrangementChoice: answers.workArrangementChoice,
-      unclearHybridOfficePolicy: answers.unclearHybridOfficePolicy,
-      commuteScale: answers.commuteScale,
-      commuteTarget: sanitizeSingleLineText(answers.commuteTarget),
-      commuteZero: sanitizeSingleLineText(answers.commuteZero),
-      languagesScale: answers.languagesScale,
-      languagesNotes: sanitizeSingleLineText(answers.languagesNotes),
-      contractScale: answers.contractScale,
-      contractChoice: answers.contractChoice,
-      seniorityScale: answers.seniorityScale,
-      seniorityChoice: answers.seniorityChoice,
-      travelScale: answers.travelScale,
-      benefitsMode: answers.benefitsMode,
-      benefitsMaxBonus: sanitizeSingleLineText(answers.benefitsMaxBonus),
-      scaleResponses: sanitizedScales,
-    },
+    answers: answerPayload,
   };
 }
 
 export function fromInterviewDraftPayload(payload: InterviewDraftPayload): {
   scope: InterviewScope;
   currentStep: InterviewStepId;
+  currentQuestionId: string;
   answers: InterviewAnswers;
 } {
   const scope = payload.draft.scope;
@@ -2139,79 +2310,92 @@ export function fromInterviewDraftPayload(payload: InterviewDraftPayload): {
     }
   }
 
-  return {
+  const answers: InterviewAnswers = {
+    skillsPreset: readEnum("skillsPreset", presetChoices, base.skillsPreset),
+    skillsFollowupStrictness: readEnum(
+      "skillsFollowupStrictness",
+      ["balanced", "must_haves", "flexible"] as const,
+      base.skillsFollowupStrictness,
+    ),
+    skillsFollowupPartial: readEnum(
+      "skillsFollowupPartial",
+      ["half", "generous", "strict"] as const,
+      base.skillsFollowupPartial,
+    ),
+    skillsRatio:
+      typeof raw.skillsRatio === "number" && Number.isFinite(raw.skillsRatio)
+        ? raw.skillsRatio
+        : base.skillsRatio,
+
+    interestsPreset: readEnum("interestsPreset", presetChoices, base.interestsPreset),
+    interestsFollowupOpenness: readEnum(
+      "interestsFollowupOpenness",
+      ["broad", "balanced", "focused"] as const,
+      base.interestsFollowupOpenness,
+    ),
+    dimensionDayToDay: readEnum("dimensionDayToDay", dimChoices, base.dimensionDayToDay),
+    dimensionRole: readEnum("dimensionRole", dimChoices, base.dimensionRole),
+    dimensionCompany: readEnum("dimensionCompany", dimChoices, base.dimensionCompany),
+    dimensionIndustry: readEnum("dimensionIndustry", dimChoices, base.dimensionIndustry),
+
+    practicalPreset: readEnum("practicalPreset", presetChoices, base.practicalPreset),
+    practicalFollowupOpenness: readEnum(
+      "practicalFollowupOpenness",
+      ["flexible", "balanced", "strict"] as const,
+      base.practicalFollowupOpenness,
+    ),
+    salaryScale: readEnum("salaryScale", scaleChoices, base.salaryScale),
+    salaryTarget: readStr("salaryTarget", base.salaryTarget),
+    salaryZero: readStr("salaryZero", base.salaryZero),
+    salaryUnit: readStr("salaryUnit", base.salaryUnit),
+    workArrangementScale: readEnum("workArrangementScale", scaleChoices, base.workArrangementScale),
+    workArrangementChoice: readEnum(
+      "workArrangementChoice",
+      ["unanswered", "remote_first", "hybrid_flexible", "onsite_preferred", "unsure"] as const,
+      base.workArrangementChoice,
+    ),
+    unclearHybridOfficePolicy: readEnum(
+      "unclearHybridOfficePolicy",
+      HYBRID_OFFICE_POLICIES,
+      base.unclearHybridOfficePolicy,
+    ),
+    commuteScale: readEnum("commuteScale", scaleChoices, base.commuteScale),
+    commuteTarget: readStr("commuteTarget", base.commuteTarget),
+    commuteZero: readStr("commuteZero", base.commuteZero),
+    languagesScale: readEnum("languagesScale", scaleChoices, base.languagesScale),
+    languagesNotes: readStr("languagesNotes", base.languagesNotes),
+    contractScale: readEnum("contractScale", scaleChoices, base.contractScale),
+    contractChoice: readEnum(
+      "contractChoice",
+      ["unanswered", "permanent", "either", "unsure"] as const,
+      base.contractChoice,
+    ),
+    seniorityScale: readEnum("seniorityScale", scaleChoices, base.seniorityScale),
+    seniorityChoice: readEnum(
+      "seniorityChoice",
+      ["unanswered", "junior_entry", "mid_level", "any", "unsure"] as const,
+      base.seniorityChoice,
+    ),
+    travelScale: readEnum("travelScale", scaleChoices, base.travelScale),
+    benefitsMode: readEnum("benefitsMode", BENEFITS_MODES, base.benefitsMode),
+    benefitsMaxBonus: readStr("benefitsMaxBonus", base.benefitsMaxBonus),
+    scaleResponses: mergedScales,
+  };
+
+  const currentQuestionId = resolveInterviewQuestionId(
     scope,
     currentStep,
-    answers: {
-      skillsPreset: readEnum("skillsPreset", presetChoices, base.skillsPreset),
-      skillsFollowupStrictness: readEnum(
-        "skillsFollowupStrictness",
-        ["balanced", "must_haves", "flexible"] as const,
-        base.skillsFollowupStrictness,
-      ),
-      skillsFollowupPartial: readEnum(
-        "skillsFollowupPartial",
-        ["half", "generous", "strict"] as const,
-        base.skillsFollowupPartial,
-      ),
-      skillsRatio:
-        typeof raw.skillsRatio === "number" && Number.isFinite(raw.skillsRatio)
-          ? raw.skillsRatio
-          : base.skillsRatio,
+    answers,
+    raw.currentQuestionId,
+  );
+  const resolvedQuestion = getInterviewQuestions(scope, answers).find(
+    (q) => q.id === currentQuestionId,
+  );
 
-      interestsPreset: readEnum("interestsPreset", presetChoices, base.interestsPreset),
-      interestsFollowupOpenness: readEnum(
-        "interestsFollowupOpenness",
-        ["broad", "balanced", "focused"] as const,
-        base.interestsFollowupOpenness,
-      ),
-      dimensionDayToDay: readEnum("dimensionDayToDay", dimChoices, base.dimensionDayToDay),
-      dimensionRole: readEnum("dimensionRole", dimChoices, base.dimensionRole),
-      dimensionCompany: readEnum("dimensionCompany", dimChoices, base.dimensionCompany),
-      dimensionIndustry: readEnum("dimensionIndustry", dimChoices, base.dimensionIndustry),
-
-      practicalPreset: readEnum("practicalPreset", presetChoices, base.practicalPreset),
-      practicalFollowupOpenness: readEnum(
-        "practicalFollowupOpenness",
-        ["flexible", "balanced", "strict"] as const,
-        base.practicalFollowupOpenness,
-      ),
-      salaryScale: readEnum("salaryScale", scaleChoices, base.salaryScale),
-      salaryTarget: readStr("salaryTarget", base.salaryTarget),
-      salaryZero: readStr("salaryZero", base.salaryZero),
-      salaryUnit: readStr("salaryUnit", base.salaryUnit),
-      workArrangementScale: readEnum("workArrangementScale", scaleChoices, base.workArrangementScale),
-      workArrangementChoice: readEnum(
-        "workArrangementChoice",
-        ["unanswered", "remote_first", "hybrid_flexible", "onsite_preferred", "unsure"] as const,
-        base.workArrangementChoice,
-      ),
-      unclearHybridOfficePolicy: readEnum(
-        "unclearHybridOfficePolicy",
-        HYBRID_OFFICE_POLICIES,
-        base.unclearHybridOfficePolicy,
-      ),
-      commuteScale: readEnum("commuteScale", scaleChoices, base.commuteScale),
-      commuteTarget: readStr("commuteTarget", base.commuteTarget),
-      commuteZero: readStr("commuteZero", base.commuteZero),
-      languagesScale: readEnum("languagesScale", scaleChoices, base.languagesScale),
-      languagesNotes: readStr("languagesNotes", base.languagesNotes),
-      contractScale: readEnum("contractScale", scaleChoices, base.contractScale),
-      contractChoice: readEnum(
-        "contractChoice",
-        ["unanswered", "permanent", "either", "unsure"] as const,
-        base.contractChoice,
-      ),
-      seniorityScale: readEnum("seniorityScale", scaleChoices, base.seniorityScale),
-      seniorityChoice: readEnum(
-        "seniorityChoice",
-        ["unanswered", "junior_entry", "mid_level", "any", "unsure"] as const,
-        base.seniorityChoice,
-      ),
-      travelScale: readEnum("travelScale", scaleChoices, base.travelScale),
-      benefitsMode: readEnum("benefitsMode", BENEFITS_MODES, base.benefitsMode),
-      benefitsMaxBonus: readStr("benefitsMaxBonus", base.benefitsMaxBonus),
-      scaleResponses: mergedScales,
-    },
+  return {
+    scope,
+    currentStep: resolvedQuestion ? resolvedQuestion.section : currentStep,
+    currentQuestionId,
+    answers,
   };
 }
