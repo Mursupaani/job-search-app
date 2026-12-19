@@ -25,14 +25,14 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends openssl \
     && rm -rf /var/lib/apt/lists/*
 COPY server/start-local-https.sh ./
-COPY server/src/account-password.ts server/src/app-server.ts server/src/auth-check.ts server/src/career-profile.ts server/src/db.ts server/src/http-request.ts server/src/http-response.ts server/src/http-server.ts server/src/job-postings.ts server/src/local-session.ts server/src/matching-scoring.ts server/src/matching.ts server/src/web-assets.ts ./src/
+COPY server/src/account-password.ts server/src/ai-crypto.ts server/src/ai-gateway.ts server/src/ai-limits.ts server/src/ai-redaction.ts server/src/ai-routes.ts server/src/app-server.ts server/src/auth-check.ts server/src/career-profile.ts server/src/db.ts server/src/ecb-rates.ts server/src/gemini-client.ts server/src/http-request.ts server/src/http-response.ts server/src/http-server.ts server/src/job-postings.ts server/src/local-session.ts server/src/matching-scoring.ts server/src/matching.ts server/src/web-assets.ts ./src/
 COPY --from=web-build /web/dist ./web-dist/
 USER node
 CMD ["sh", "./start-local-https.sh", "src/app-server.ts"]
 
 FROM server-runtime-deps AS app-tests
-COPY server/src/account-password.ts server/src/auth-check.ts server/src/career-profile.ts server/src/db.ts server/src/http-request.ts server/src/http-response.ts server/src/http-server.ts server/src/job-postings.ts server/src/local-session.ts server/src/matching-scoring.ts server/src/matching.ts ./src/
-COPY server/tests/app-server.test.ts server/tests/career-profile.test.ts server/tests/db.test.ts server/tests/fictional-account.ts server/tests/http-response.test.ts server/tests/http-server.test.ts server/tests/job-postings.test.ts server/tests/matching-scoring.test.ts server/tests/matching.test.ts server/tests/web-app.test.ts ./tests/
+COPY server/src/account-password.ts server/src/ai-crypto.ts server/src/ai-gateway.ts server/src/ai-limits.ts server/src/ai-redaction.ts server/src/ai-routes.ts server/src/auth-check.ts server/src/career-profile.ts server/src/db.ts server/src/ecb-rates.ts server/src/gemini-client.ts server/src/http-request.ts server/src/http-response.ts server/src/http-server.ts server/src/job-postings.ts server/src/local-session.ts server/src/matching-scoring.ts server/src/matching.ts ./src/
+COPY server/tests/ai-api.test.ts server/tests/ai-crypto.test.ts server/tests/ai-gateway.test.ts server/tests/ai-limits.test.ts server/tests/ai-redaction.test.ts server/tests/app-server.test.ts server/tests/career-profile.test.ts server/tests/db.test.ts server/tests/ecb-rates.test.ts server/tests/fictional-account.ts server/tests/gemini-client.test.ts server/tests/http-response.test.ts server/tests/http-server.test.ts server/tests/job-postings.test.ts server/tests/matching-scoring.test.ts server/tests/matching.test.ts server/tests/web-app.test.ts ./tests/
 USER node
 
 FROM server-runtime-deps AS password-tests

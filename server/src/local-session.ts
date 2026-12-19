@@ -28,26 +28,49 @@ export function readSessionToken(request: IncomingMessage): string | null {
   return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
 }
 
-export async function runWithSession<T>(
+export type AccountRole = "admin" | "member";
+
+export interface AuthenticatedAccount {
+  accountId: number;
+  role: AccountRole;
+}
+
+export async function runWithAuthenticatedAccount<T>(
   request: IncomingMessage,
-  action: (db: QueryExecutor, accountId: number) => Promise<T>,
-): Promise<{ authenticated: true; result: T } | { authenticated: false }> {
+  action: (db: QueryExecutor, account: AuthenticatedAccount) => Promise<T>,
+): Promise<{ authenticated: true; account: AuthenticatedAccount; result: T } | { authenticated: false }> {
   const token = readSessionToken(request);
   if (!token) {
     return { authenticated: false };
   }
 
   const pool = getPool();
-  const session = await pool.query<{ account_id: number }>(
-    `SELECT account_id FROM sessions
-     WHERE token_hash = $1 AND expires_at > CURRENT_TIMESTAMP AND revoked_at IS NULL`,
+  const session = await pool.query<{ account_id: number; role: AccountRole }>(
+    `SELECT s.account_id, a.role
+     FROM sessions s
+     JOIN accounts a ON a.id = s.account_id
+     WHERE s.token_hash = $1 AND s.expires_at > CURRENT_TIMESTAMP AND s.revoked_at IS NULL`,
     [hashToken(token)],
   );
   const row = session.rows[0];
   if (!row) {
     return { authenticated: false };
   }
-  return { authenticated: true, result: await action(pool, row.account_id) };
+  const account: AuthenticatedAccount = { accountId: row.account_id, role: row.role };
+  return { authenticated: true, account, result: await action(pool, account) };
+}
+
+export async function runWithSession<T>(
+  request: IncomingMessage,
+  action: (db: QueryExecutor, accountId: number) => Promise<T>,
+): Promise<{ authenticated: true; result: T } | { authenticated: false }> {
+  const outcome = await runWithAuthenticatedAccount(request, (db, account) =>
+    action(db, account.accountId),
+  );
+  if (!outcome.authenticated) {
+    return { authenticated: false };
+  }
+  return { authenticated: true, result: outcome.result };
 }
 
 export async function signIn(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -102,8 +125,12 @@ export async function getSessionStatus(request: IncomingMessage, response: Serve
   }
 
   try {
-    const session = await runWithSession(request, async () => true);
-    sendJson(response, 200, { authenticated: session.authenticated });
+    const session = await runWithAuthenticatedAccount(request, async (_db, account) => account.role);
+    if (!session.authenticated) {
+      sendJson(response, 200, { authenticated: false });
+      return;
+    }
+    sendJson(response, 200, { authenticated: true, role: session.result });
   } catch (error) {
     logServerError("GET /auth/session", 500, error);
     if (!response.destroyed && !response.headersSent) {

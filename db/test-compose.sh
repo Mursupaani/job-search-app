@@ -14,6 +14,12 @@ project_suffix=$(printf '%s' "${tmp_dir##*/}" | tr '[:upper:]' '[:lower:]' | tr 
 export COMPOSE_PROJECT_NAME="job-search-test-${project_suffix}"
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 export POSTGRES_PASSWORD
+if ! docker compose --env-file /dev/null config >/dev/null; then
+    echo "Expected docker compose config to succeed when AI_KEY_ENCRYPTION_KEY is omitted." >&2
+    exit 1
+fi
+AI_KEY_ENCRYPTION_KEY=$(openssl rand -hex 32)
+export AI_KEY_ENCRYPTION_KEY
 
 compose() {
     docker compose --env-file /dev/null "$@"
@@ -65,7 +71,7 @@ compose exec -T app sh -ec '
             exit 1
         fi
     done
-    for required_path in src/app-server.ts src/career-profile.ts src/db.ts src/matching-scoring.ts src/matching.ts web-dist/index.html; do
+    for required_path in src/ai-crypto.ts src/ai-gateway.ts src/ai-limits.ts src/ai-redaction.ts src/ai-routes.ts src/app-server.ts src/career-profile.ts src/db.ts src/ecb-rates.ts src/gemini-client.ts src/matching-scoring.ts src/matching.ts web-dist/index.html; do
         if test ! -e "$required_path"; then
             echo "Required product path missing from app container: $required_path" >&2
             exit 1
@@ -176,6 +182,32 @@ if [[ "$matching_put_status" != "200" ]]; then
     exit 1
 fi
 
+ai_settings_status=$(curl --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    --cookie "$tmp_dir/cookies.txt" \
+    --output /dev/null --write-out '%{http_code}' \
+    --request PUT \
+    -H 'Origin: https://127.0.0.1:3000' \
+    -H 'Content-Type: application/json' \
+    -d '{"assessmentModel":null,"draftingModel":null,"previewBeforeSend":true,"monthlyTokenLimit":"100000","monthlySpendingCapAmount":null,"monthlySpendingCapCurrency":null}' \
+    https://127.0.0.1:3000/api/ai/settings)
+if [[ "$ai_settings_status" != "200" ]]; then
+    echo "Expected 200 saving AI settings, got $ai_settings_status" >&2
+    exit 1
+fi
+
+ai_preview_body=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    --cookie "$tmp_dir/cookies.txt" \
+    --request POST \
+    -H 'Origin: https://127.0.0.1:3000' \
+    -H 'Content-Type: application/json' \
+    -d '{"modelId":"gemini-2.5-flash","promptText":"Fictional restart preview check","maxOutputTokens":16,"includeConfirmedProfile":false}' \
+    https://127.0.0.1:3000/api/ai/requests)
+ai_attempt_id=$(printf '%s' "$ai_preview_body" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (d.request.status !== "awaiting_preview") process.exit(1); console.log(d.request.attemptId);')
+if [[ -z "$ai_attempt_id" ]]; then
+    echo "Expected awaiting_preview request before restart." >&2
+    exit 1
+fi
+
 compose down
 if ! compose up --wait --wait-timeout 90; then
     compose logs >&2 || true
@@ -199,8 +231,8 @@ fi
 session_after=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
     --cookie "$tmp_dir/cookies.txt" \
     https://127.0.0.1:3000/auth/session)
-if [[ "$session_after" != *'"authenticated":true'* ]]; then
-    echo "Expected session to persist across restart, got: $session_after" >&2
+if [[ "$session_after" != *'"authenticated":true'* ]] || [[ "$session_after" != *'"role":"admin"'* ]]; then
+    echo "Expected admin session to persist across restart, got: $session_after" >&2
     exit 1
 fi
 
@@ -225,5 +257,13 @@ reopened_matching=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert-af
     https://127.0.0.1:3000/api/matching)
 if [[ "$reopened_matching" != *'"skillsMinimum":0.75'* ]]; then
     echo "Expected saved matching settings to persist across restart, got: $reopened_matching" >&2
+    exit 1
+fi
+
+reopened_ai_req=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+    --cookie "$tmp_dir/cookies.txt" \
+    "https://127.0.0.1:3000/api/ai/requests/${ai_attempt_id}")
+if [[ "$reopened_ai_req" != *'"status":"awaiting_preview"'* ]] || [[ "$reopened_ai_req" != *'Fictional restart preview check'* ]]; then
+    echo "Expected pending AI preview to persist across restart without dispatching, got: $reopened_ai_req" >&2
     exit 1
 fi

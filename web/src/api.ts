@@ -1,5 +1,9 @@
 import { isSavedPosting, type SavedPosting } from "./postings.ts";
 
+export type AccountRole = "admin" | "member";
+export type SessionInfo =
+  | { authenticated: true; role: AccountRole }
+  | { authenticated: false };
 export type SessionState = "authenticated" | "unauthenticated";
 export type SignInResult = "signed-in" | "invalid-credentials" | "busy";
 
@@ -40,8 +44,8 @@ export async function readErrorMessage(response: Response, fallback: string): Pr
   return fallback;
 }
 
-/** Checks whether the current browser session cookie is active. */
-export async function checkSession(): Promise<SessionState> {
+/** Checks whether the current browser session cookie is active and returns its role. */
+export async function checkSession(): Promise<SessionInfo> {
   const response = await fetch("/auth/session", {
     method: "GET",
     mode: "same-origin",
@@ -56,9 +60,14 @@ export async function checkSession(): Promise<SessionState> {
     data !== null &&
     typeof (data as { authenticated?: unknown }).authenticated === "boolean"
   ) {
-    return (data as { authenticated: boolean }).authenticated
-      ? "authenticated"
-      : "unauthenticated";
+    if (!(data as { authenticated: boolean }).authenticated) {
+      return { authenticated: false };
+    }
+    const rawRole = (data as { role?: unknown }).role;
+    return {
+      authenticated: true,
+      role: rawRole === "admin" ? "admin" : "member",
+    };
   }
   throw new Error("Unexpected session check response");
 }

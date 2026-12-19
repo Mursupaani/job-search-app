@@ -18,12 +18,22 @@ test("parseAppHash parses valid workspace and sub-tab hashes", () => {
   assert.deepEqual(parseAppHash("#matching/interview"), { section: "matching", tab: "interview" });
   assert.deepEqual(parseAppHash("#matching/preferences"), { section: "matching", tab: "preferences" });
   assert.deepEqual(parseAppHash("#matching/settings"), { section: "matching", tab: "settings" });
+
+  assert.deepEqual(parseAppHash("#ai"), { section: "ai", tab: "settings" });
+  assert.deepEqual(parseAppHash("#ai/settings"), { section: "ai", tab: "settings" });
+  assert.deepEqual(parseAppHash("#ai/gateway"), { section: "ai", tab: "gateway" });
+  assert.deepEqual(parseAppHash("#ai/logs"), { section: "ai", tab: "logs" });
+
+  assert.deepEqual(parseAppHash("#admin"), { section: "admin", tab: "ai" });
+  assert.deepEqual(parseAppHash("#admin/ai"), { section: "admin", tab: "ai" });
 });
 
 test("parseAppHash falls back safely on unknown sections or sub-tabs", () => {
   assert.deepEqual(parseAppHash("#unknown"), { section: "postings" });
   assert.deepEqual(parseAppHash("#profile/unknown"), { section: "profile", tab: "details" });
   assert.deepEqual(parseAppHash("#matching/unknown"), { section: "matching", tab: "interview" });
+  assert.deepEqual(parseAppHash("#ai/unknown"), { section: "ai", tab: "settings" });
+  assert.deepEqual(parseAppHash("#admin/unknown"), { section: "admin", tab: "ai" });
 });
 
 test("formatAppHash round-trips all routes canonically", () => {
@@ -32,6 +42,8 @@ test("formatAppHash round-trips all routes canonically", () => {
   assert.equal(formatAppHash({ section: "profile", tab: "links" }), "#profile/links");
   assert.equal(formatAppHash({ section: "matching", tab: "preferences" }), "#matching/preferences");
   assert.equal(formatAppHash({ section: "matching", tab: "settings" }), "#matching/settings");
+  assert.equal(formatAppHash({ section: "ai", tab: "gateway" }), "#ai/gateway");
+  assert.equal(formatAppHash({ section: "admin", tab: "ai" }), "#admin/ai");
 
   const samples = [
     { section: "postings" as const },
@@ -42,6 +54,10 @@ test("formatAppHash round-trips all routes canonically", () => {
     { section: "matching" as const, tab: "interview" as const },
     { section: "matching" as const, tab: "preferences" as const },
     { section: "matching" as const, tab: "settings" as const },
+    { section: "ai" as const, tab: "settings" as const },
+    { section: "ai" as const, tab: "gateway" as const },
+    { section: "ai" as const, tab: "logs" as const },
+    { section: "admin" as const, tab: "ai" as const },
   ];
   for (const route of samples) {
     assert.deepEqual(parseAppHash(formatAppHash(route)), route);

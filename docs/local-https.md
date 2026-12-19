@@ -7,6 +7,9 @@ With Docker running, configure a local gitignored `.env` file from
 cp .env.example .env
 # Edit .env and set POSTGRES_PASSWORD to a random value, e.g.:
 openssl rand -base64 24
+# Optionally enable the Gemini AI gateway (Paid Tier only — never Free Tier with real data):
+openssl rand -hex 32 # paste into AI_KEY_ENCRYPTION_KEY
+# Paste your Paid Tier key into GEMINI_API_KEY (bootstrapped once encrypted into PostgreSQL)
 ```
 
 Start the persistent Docker Compose stack from the repository root:
