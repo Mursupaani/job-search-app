@@ -28,12 +28,17 @@ triggering a browser access prompt.
 ## Before starting work or making recommendations
 
 Before starting work on any issue or recommending a workflow or dependency,
-check applicable industry standards and current best practices. Use primary
-sources such as standards bodies, official documentation, and security
-guidance. Explain what applies to this project and cite the sources that
-inform the proposed approach. For issues introducing a new subsystem, schema or
-API contract, or security boundary, align on a short Design Note / ADR before
-writing code per [HARNESS.md](HARNESS.md#github-issues-review-and-delivery).
+check applicable industry standards and current best practices silently using
+primary sources (standards bodies, official documentation, security guidance).
+Only mention a standard or citation when it directly drives a trade-off the user
+is choosing or on a Tier 1 gate. For a new subsystem, schema or API contract,
+or security boundary, run an interactive design interview first—short, sharp
+trade-off questions focused on high-level systems architecture, API contracts,
+and database design (no walls of text)—and record decisions in a 1-page
+**Design Card** (~30–60 lines in `docs/adr/NNNN-short-title.md`) with visual
+Mermaid ER and API request-flow diagrams plus key decisions. Skip design cards
+for small routine tweaks. See
+[HARNESS.md](HARNESS.md#github-issues-review-and-delivery).
 
 ## Project skills
 
@@ -69,47 +74,36 @@ generate its lockfile.
 
 Before starting issue work or opening a pull request, follow the
 [GitHub delivery rules](HARNESS.md#github-issues-review-and-delivery).
-Find or create the issue the change addresses. Open the PR through
+Silently find or create one short GitHub issue (~5 lines) for the feature
+without asking the user to read or review it. Ship one combined vertical-slice
+PR per feature (DB + API + UI wired end-to-end) through
 `gh workflow run open-development-pr.yml --ref main`, passing the branch,
-title, and body. Include the issue link in the body. Use `Closes #123` when
-merging the PR should close issue 123. The workflow opens the PR as the
-GitHub Actions bot so the maintainer can approve it. A local `gh pr create`
-uses the signed-in account and can prevent that account from approving.
-If the workflow fails, diagnose it and retry through the bot. After opening,
-verify the bot author, intended issue link, and any file links on the published
-PR.
+title, and body. Keep manual GitHub approval on `main`. The workflow opens the
+PR as the GitHub Actions bot so the maintainer can approve it; a local
+`gh pr create` uses the signed-in account and can prevent that account from
+approving. If the workflow fails, diagnose it and retry through the bot. After
+opening, verify the bot author, intended issue link, and any file links on the
+published PR.
 
-In every PR body:
+Keep every PR body to ~5–8 lines:
 
-- Open with the issue link and a concise **Summary** (1–2 sentences explaining
-  *what* changed and *why*, so readers understand the motivation without
-  clicking through to the issue or ADR).
-- Declare the **Review tier** (`Tier 1 — code review` or
-  `Tier 2 — behavior & design sign-off`) with the reason and any linked Design
-  Note / ADR. For repository files referenced in a PR body, use full GitHub
-  `blob` URLs or plain backticked repository-relative paths—never relative
-  Markdown links (`[doc](docs/...)`), which GitHub resolves under `/pull/` and
-  turns into 404s.
-- Include **Breaking / workflow impact** as a short bullet list (one concise
-  bullet per distinct impact) whenever the PR changes local setup, required
-  `.env` variables, Docker/Compose targets, CLI commands, or TLS/auth flows
-  (omit when there is none).
-- Include **Behavior proof** summarizing the CI or local evidence that verifies
-  observable behavior.
-- Include **Design choices / deviations** focused on architectural rationale,
-  trade-offs, or deviations from the approved design (omit on trivial changes
-  with none).
-- On **Tier 1** PRs, include a short **Reading guide** splitting changed files
-  into **Start here** (every changed Tier 1 high-risk file, never omitting one)
-  and **Supporting** (tests, docs, CI) with a one-line pointer per file using
-  plain repository-relative paths (never local machine paths), avoiding
-  repetition of rationale already covered in **Design choices / deviations**. On
-  **Tier 2** PRs, omit the file-by-file reading guide and give a 1–2 line scope
-  summary instead.
+- `Closes #<N>` (when merging should close the issue) plus a 1–2 sentence
+  **What changed** summary.
+- **Review tier:** `Tier 1 — deep review` or `Tier 2 — live sign-off`, plus a
+  Design Card link when one exists. Use full GitHub `blob` URLs or plain
+  backticked repository-relative paths—never relative Markdown links
+  (`[doc](docs/...)`), which GitHub resolves under `/pull/` and turns into 404s.
+- **Verified:** 1 line summarizing CI and `pr-review`.
+- **Try it:** 1–2 lines on how to test live in the browser (Tier 2) or what to
+  check (Tier 1).
+- **Impact** (omit when none): 1 concise line if changing local setup, `.env`,
+  Docker/Compose targets, CLI commands, or TLS/auth flows.
+- **Inspect (Tier 1 only):** concise list of the changed Tier 1 files (plain
+  repository-relative paths, 1 line each; never local machine paths). Omit file
+  lists on Tier 2 PRs.
 
-Keep each Tier 1 PR scoped to one cohesive high-risk concern rather than
-bundling unrelated Tier 1 areas or mixing Tier 1 changes into large Tier 2
-feature PRs.
+Keep **Tier 1** gates in their own separate small PRs rather than bundling
+unrelated Tier 1 areas or mixing Tier 1 gates into feature PRs.
 
 Before publishing each revision, inspect the exact files and filenames being
 published for the personal information and secrets described below. Open
@@ -124,26 +118,23 @@ Follow the [delivery rules](HARNESS.md#github-issues-review-and-delivery)
 without waiting for another prompt. Watch CI on the latest commit. Once CI
 passes, run a fresh-context, read-only review subagent using the `pr-review`
 skill against the latest commit unless a review has already passed for that
-commit. Address in-scope failures or findings and repeat CI and a fresh review
-for each new commit. When both CI and the review pass on the latest commit,
-post a concise review summary (including the reviewed commit SHA, verified tier,
-and verdict) on the PR and ask for human approval. If progress requires the
-user's help, report the specific blocker.
+commit. Address in-scope failures or findings silently and repeat CI and a fresh
+review for each new commit until clean. When both CI and the review pass on the
+latest commit, post a concise review summary (reviewed commit SHA, verified
+tier, and verdict) on the PR and ask for human approval. If progress requires
+the user's help, report the specific blocker.
 
-When asking the user for human approval in chat, format the handoff as a
-concise **Review brief** for local IDE review:
+When asking the user for human approval in chat, keep the handoff to ~5–8 lines:
 
-- **Tier & design check:** State `Tier 1 (code review)` or
-  `Tier 2 (behavior sign-off)`, whether implementation matched the approved
-  design/ADR (plus any trade-offs or deviations), and explicitly flag any edits
-  to `AGENTS.md`, `.agents/skills/`, or `.github/workflows/`.
-- **Behavior proof:** 1–2 lines on what CI and `pr-review` verified plus a quick
-  way to confirm observable behavior if applicable.
-- **Code to inspect (Tier 1 only):** Clickable local file and line-range links
-  for every changed Tier 1 high-risk file that needs human eyes (never omit one
-  behind a file-count cap), each with a brief note covering what changed and
-  why plus what to check. Omit on Tier 2 PRs so the user can approve without
-  reading diffs.
+- What changed, PR link, and review tier (`Tier 1` or `Tier 2`), explicitly
+  flagging any edits to `AGENTS.md`, `.agents/skills/`, or `.github/workflows/`.
+- **Verified:** 1 line on what CI and `pr-review` passed.
+- **Try it (Tier 2):** 1–2 lines on how to verify live in the browser (no
+  code-diff reading or file list).
+- **Inspect (Tier 1 only):** Clickable local file and line-range links for
+  every changed Tier 1 file with a brief note on what to check.
+
+Keep code walkthroughs strictly opt-in when the user asks.
 
 ## Code Review Rules
 
