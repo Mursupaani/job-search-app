@@ -1,4 +1,20 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Bookmark,
+  Briefcase,
+  Check,
+  Code2,
+  Compass,
+  HelpCircle,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
+import { AlertBanner } from "./components/ui/AlertBanner.tsx";
+import { Badge } from "./components/ui/Badge.tsx";
+import { Button } from "./components/ui/Button.tsx";
+import { Field, inputClassName } from "./components/ui/Field.tsx";
 import {
   BENEFITS_MODES,
   FIT_PRESETS,
@@ -14,6 +30,7 @@ import {
   findConflictingSuggestedPreference,
   formatDecimalValue,
   formatWeightConflictMessage,
+  getInterviewQuestions,
   getStepsForScope,
   parseDecimalInput,
   type BenefitsMode,
@@ -37,6 +54,7 @@ import { confirmInterview } from "./matching-api.ts";
 export interface ActiveInterviewState {
   scope: InterviewScope;
   currentStep: InterviewStepId;
+  currentQuestionId: string;
   answers: InterviewAnswers;
 }
 
@@ -64,20 +82,49 @@ const SCOPE_TITLES: Record<InterviewScope, string> = {
   practical_fit: "Practical fit re-interview",
 };
 
-const STEP_LABELS: Record<InterviewStepId, string> = {
-  skills: "Skills matching",
-  interests: "Interests & work style",
-  practical_fit: "Practical fit & benefits",
-  review: "Current vs. Suggested review",
+const STEP_SHORT_LABELS: Record<InterviewStepId, string> = {
+  skills: "Skills",
+  interests: "Interests",
+  practical_fit: "Practical fit",
+  review: "Review",
 };
 
-const SCALE_BUTTONS: ReadonlyArray<{ value: InterviewScaleAnswer; label: string }> = [
-  { value: "1", label: "Strongly prefer (1.0)" },
-  { value: "0.5", label: "Nice to have (0.5)" },
-  { value: "0", label: "No preference (0.0)" },
-  { value: "-0.5", label: "Prefer to avoid (-0.5)" },
-  { value: "-1", label: "Strongly avoid (-1.0)" },
-  { value: "unsure", label: "I'm not sure yet" },
+const SCALE_SEGMENTS: ReadonlyArray<{
+  value: Exclude<InterviewScaleAnswer, "unanswered" | "unsure">;
+  label: string;
+  short: string;
+  activeClass: string;
+}> = [
+  {
+    value: "-1",
+    label: "Strongly avoid (-1.0)",
+    short: "Strongly avoid",
+    activeClass: "border-danger bg-danger-soft text-danger-ink ring-1 ring-danger/30",
+  },
+  {
+    value: "-0.5",
+    label: "Prefer to avoid (-0.5)",
+    short: "Avoid",
+    activeClass: "border-danger-border bg-danger-soft/70 text-danger-ink",
+  },
+  {
+    value: "0",
+    label: "No preference (0.0)",
+    short: "Neutral",
+    activeClass: "border-border-strong bg-surface-subtle text-ink-primary ring-1 ring-border-strong",
+  },
+  {
+    value: "0.5",
+    label: "Nice to have (0.5)",
+    short: "Prefer",
+    activeClass: "border-positive-border bg-positive-soft/70 text-positive-ink",
+  },
+  {
+    value: "1",
+    label: "Strongly prefer (1.0)",
+    short: "Strongly prefer",
+    activeClass: "border-positive bg-positive-soft text-positive-ink ring-1 ring-positive/30",
+  },
 ];
 
 const DIMENSION_CHOICES: ReadonlyArray<{
@@ -90,8 +137,7 @@ const DIMENSION_CHOICES: ReadonlyArray<{
   { key: "dimensionIndustry", pool: "industry" },
 ];
 
-function ScaleSelector({
-  legend,
+function SegmentedScalePicker({
   name,
   value,
   examples,
@@ -99,116 +145,163 @@ function ScaleSelector({
   disabled,
   onChange,
 }: {
-  legend: string;
   name: string;
   value: InterviewScaleAnswer;
-  examples: string;
+  examples?: string;
   unsureFollowup?: string;
   disabled: boolean;
   onChange: (next: InterviewScaleAnswer) => void;
 }) {
   return (
-    <fieldset className="interview-question-card">
-      <legend>{legend}</legend>
-      <p className="field-hint">{examples}</p>
-      <div className="scale-option-grid">
-        {SCALE_BUTTONS.map((opt) => {
+    <div className="space-y-4">
+      {examples && <p className="text-sm leading-relaxed text-ink-secondary">{examples}</p>}
+
+      <div
+        role="radiogroup"
+        aria-label={name}
+        className="grid grid-cols-2 gap-2 sm:grid-cols-5"
+      >
+        {SCALE_SEGMENTS.map((opt) => {
           const checked = value === opt.value;
           return (
             <label
               key={opt.value}
-              className={checked ? "scale-choice scale-choice-selected" : "scale-choice"}
+              className={[
+                "flex cursor-pointer flex-col items-center justify-center rounded-xl border px-3 py-3 text-center transition-all",
+                checked
+                  ? opt.activeClass
+                  : "border-border-subtle bg-surface-card text-ink-secondary hover:border-border-strong hover:text-ink-primary",
+                disabled ? "cursor-not-allowed opacity-60" : "",
+              ].join(" ")}
             >
               <input
                 type="radio"
                 name={name}
+                className="sr-only"
                 checked={checked}
                 disabled={disabled}
                 onChange={() => onChange(opt.value)}
               />
-              <span>{opt.label}</span>
+              <span className="text-xs font-semibold leading-tight">{opt.short}</span>
+              <span className="tabular-nums mt-1 text-[11px] opacity-75">{opt.value}</span>
             </label>
           );
         })}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label
+          className={[
+            "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+            value === "unsure"
+              ? "border-warning-border bg-warning-soft text-warning-ink"
+              : "border-border-subtle bg-surface-subtle text-ink-secondary hover:border-border-strong hover:text-ink-primary",
+          ].join(" ")}
+        >
+          <input
+            type="radio"
+            name={name}
+            className="sr-only"
+            checked={value === "unsure"}
+            disabled={disabled}
+            onChange={() => onChange("unsure")}
+          />
+          <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>I&apos;m not sure yet</span>
+        </label>
+
         {value !== "unanswered" && (
-          <button
-            type="button"
-            className="secondary-button small-button"
+          <Button
+            variant="ghost"
+            size="sm"
             disabled={disabled}
             onClick={() => onChange("unanswered")}
           >
             Clear answer
-          </button>
+          </Button>
         )}
       </div>
+
       {value === "unsure" && unsureFollowup && (
-        <p className="unsure-followup-box">
-          <strong>Follow-up guidance:</strong> {unsureFollowup} If you stay unsure, we will keep this open as <em>Unsure</em> and flag postings only when it could change the outcome.
-        </p>
+        <AlertBanner variant="warning" title="Follow-up guidance">
+          {unsureFollowup} If you stay unsure, we keep this as <em>Unsure</em> and flag postings
+          only when it could change the outcome.
+        </AlertBanner>
       )}
-    </fieldset>
+    </div>
   );
 }
 
 function PresetSelector({
-  legend,
   name,
   value,
   disabled,
   onChange,
 }: {
-  legend: string;
   name: string;
   value: InterviewPresetAnswer;
   disabled: boolean;
   onChange: (next: InterviewPresetAnswer) => void;
 }) {
   return (
-    <fieldset className="toggle-fieldset">
-      <legend>{legend}</legend>
-      <div className="preset-grid">
-        {FIT_PRESETS.map((preset) => {
-          const checked = value === preset.key;
-          return (
-            <label
-              key={preset.key}
-              className={checked ? "preset-card preset-card-selected" : "preset-card"}
-            >
-              <input
-                type="radio"
-                name={name}
-                checked={checked}
-                disabled={disabled}
-                onChange={() => onChange(preset.key)}
-              />
-              <div>
-                <strong>
-                  {preset.label} ({formatDecimalValue(preset.minimum)})
-                </strong>
-                <p className="field-hint">{preset.summary}</p>
+    <div role="radiogroup" aria-label={name} className="grid gap-3 sm:grid-cols-2">
+      {FIT_PRESETS.map((preset) => {
+        const checked = value === preset.key;
+        return (
+          <label
+            key={preset.key}
+            className={[
+              "flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-all",
+              checked
+                ? "border-accent bg-accent-soft/70 ring-1 ring-accent/25"
+                : "border-border-subtle bg-surface-card hover:border-border-strong",
+            ].join(" ")}
+          >
+            <input
+              type="radio"
+              name={name}
+              className="mt-1"
+              checked={checked}
+              disabled={disabled}
+              onChange={() => onChange(preset.key)}
+            />
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <strong className="text-sm font-semibold text-ink-primary">{preset.label}</strong>
+                <Badge variant={checked ? "accent" : "neutral"} className="tabular-nums">
+                  {formatDecimalValue(preset.minimum)}
+                </Badge>
               </div>
-            </label>
-          );
-        })}
-        <label
-          className={value === "unsure" ? "preset-card preset-card-selected" : "preset-card"}
-        >
-          <input
-            type="radio"
-            name={name}
-            checked={value === "unsure"}
-            disabled={disabled}
-            onChange={() => onChange("unsure")}
-          />
-          <div>
-            <strong>I&apos;m not sure yet</strong>
-            <p className="field-hint">
-              Show a deeper follow-up question below to propose a starting minimum.
-            </p>
-          </div>
-        </label>
-      </div>
-    </fieldset>
+              <p className="text-xs leading-relaxed text-ink-secondary">{preset.summary}</p>
+            </div>
+          </label>
+        );
+      })}
+
+      <label
+        className={[
+          "flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-all sm:col-span-2",
+          value === "unsure"
+            ? "border-warning-border bg-warning-soft/80 ring-1 ring-warning/25"
+            : "border-border-subtle bg-surface-card hover:border-border-strong",
+        ].join(" ")}
+      >
+        <input
+          type="radio"
+          name={name}
+          className="mt-1"
+          checked={value === "unsure"}
+          disabled={disabled}
+          onChange={() => onChange("unsure")}
+        />
+        <div className="space-y-1">
+          <strong className="text-sm font-semibold text-ink-primary">I&apos;m not sure yet</strong>
+          <p className="text-xs leading-relaxed text-ink-secondary">
+            Ask a quick follow-up question next to suggest a starting minimum.
+          </p>
+        </div>
+      </label>
+    </div>
   );
 }
 
@@ -231,7 +324,7 @@ export function MatchingInterviewSection({
   const [statusError, setStatusError] = useState(false);
   const [weightConflicts, setWeightConflicts] = useState<WeightConflict[]>([]);
 
-  // Editable review state initialized whenever entering the "review" step.
+  // Editable review state initialized whenever entering the "review" question.
   const [editedSettings, setEditedSettings] = useState<Partial<MatchingSettingsInput>>({});
   const [settingExplanations, setSettingExplanations] = useState<
     Partial<Record<MatchingSettingsEditableField, string>>
@@ -283,74 +376,126 @@ export function MatchingInterviewSection({
 
   const disabled = busy || savingDraft || confirming;
 
+  const interestQuestionMap = useMemo(
+    () => new Map(INTERVIEW_INTEREST_QUESTIONS.map((q) => [`interest_q:${q.key}`, q])),
+    [],
+  );
+  const benefitQuestionMap = useMemo(
+    () => new Map(INTERVIEW_BENEFIT_QUESTIONS.map((q) => [`benefit_q:${q.key}`, q])),
+    [],
+  );
+
+  // Launcher screen
   if (!activeInterview) {
     return (
-      <section className="profile-section" aria-labelledby="interview-launcher-heading">
-        <div className="profile-section-header">
-          <div>
-            <h3 id="interview-launcher-heading">Guided setup interview</h3>
-            <p className="section-subtitle">
-              Answer plain-language questions with concrete software developer examples to suggest your starting minimums, dimension weights, and preferences. Unsaved answers stay only in browser memory until you click <strong>Save &amp; continue later</strong> or <strong>Confirm &amp; save</strong>.
-            </p>
-          </div>
-        </div>
+      <div className="space-y-5">
+        <p className="max-w-2xl text-sm text-ink-secondary">
+          Answer one focused question at a time with software-developer examples. Unsaved answers
+          stay in browser memory until you click <strong>Save &amp; continue later</strong> or{" "}
+          <strong>Confirm &amp; save</strong>.
+        </p>
 
-        <div className="interview-launcher-grid">
-          <div className="interview-launch-card">
-            <h4>{settings.setupCompletedAt ? "Retake full setup interview" : "Full setup interview"}</h4>
-            <p className="field-hint">
-              Walk through Skills, Interests, and Practical fit together, then review Current vs. Suggested values side by side before applying.
-            </p>
-            <button
-              type="button"
-              className="primary-button"
-              disabled={disabled}
-              onClick={() => onStartInterview("full")}
-            >
-              {settings.setupCompletedAt ? "Retake full interview" : "Start full setup interview"}
-            </button>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="flex flex-col justify-between gap-4 rounded-xl border border-accent-border bg-accent-soft/40 p-5">
+            <div className="space-y-2">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-accent-contrast">
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <h3 className="text-base font-semibold text-ink-primary">
+                {settings.setupCompletedAt
+                  ? "Retake full setup interview"
+                  : "Full setup interview"}
+              </h3>
+              <p className="text-xs leading-relaxed text-ink-secondary">
+                Walk through Skills, Interests, and Practical fit one question at a time, then
+                review Current vs. Suggested values before applying.
+              </p>
+            </div>
+            <div>
+              <Button variant="primary" disabled={disabled} onClick={() => onStartInterview("full")}>
+                {settings.setupCompletedAt ? "Retake full interview" : "Start full interview"}
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            </div>
           </div>
 
-          <div className="interview-launch-card">
-            <h4>Category-scoped re-interviews</h4>
-            <p className="field-hint">
-              Update just one category without touching the others.
-            </p>
-            <div className="button-row">
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={disabled}
-                onClick={() => onStartInterview("skills")}
-              >
-                Skills interview
-              </button>
-              <button
-                type="button"
-                className="secondary-button"
+          <div className="flex flex-col justify-between gap-4 rounded-xl border border-border-subtle bg-surface-card p-5 shadow-xs">
+            <div className="space-y-2">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-subtle text-ink-primary">
+                <Code2 className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <h3 className="text-base font-semibold text-ink-primary">Skills re-interview</h3>
+              <p className="text-xs leading-relaxed text-ink-secondary">
+                Adjust only your skills match threshold, partial credit, and essential vs. bonus
+                emphasis.
+              </p>
+            </div>
+            <div>
+              <Button variant="secondary" disabled={disabled} onClick={() => onStartInterview("skills")}>
+                Start skills interview
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex flex-col justify-between gap-4 rounded-xl border border-border-subtle bg-surface-card p-5 shadow-xs">
+            <div className="space-y-2">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-subtle text-ink-primary">
+                <Compass className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <h3 className="text-base font-semibold text-ink-primary">Interests re-interview</h3>
+              <p className="text-xs leading-relaxed text-ink-secondary">
+                Update dimension priorities and preferences across day-to-day, role, team, and
+                industry.
+              </p>
+            </div>
+            <div>
+              <Button
+                variant="secondary"
                 disabled={disabled}
                 onClick={() => onStartInterview("interests")}
               >
-                Interests interview
-              </button>
-              <button
-                type="button"
-                className="secondary-button"
+                Start interests interview
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex flex-col justify-between gap-4 rounded-xl border border-border-subtle bg-surface-card p-5 shadow-xs">
+            <div className="space-y-2">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-subtle text-ink-primary">
+                <Briefcase className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <h3 className="text-base font-semibold text-ink-primary">
+                Practical fit re-interview
+              </h3>
+              <p className="text-xs leading-relaxed text-ink-secondary">
+                Revisit salary, remote/hybrid preference, commute, languages, contract, seniority,
+                and perks.
+              </p>
+            </div>
+            <div>
+              <Button
+                variant="secondary"
                 disabled={disabled}
                 onClick={() => onStartInterview("practical_fit")}
               >
-                Practical fit interview
-              </button>
+                Start practical interview
+              </Button>
             </div>
           </div>
         </div>
-      </section>
+      </div>
     );
   }
 
   const steps = getStepsForScope(activeInterview.scope);
-  const stepIndex = Math.max(0, steps.indexOf(activeInterview.currentStep));
   const answers = activeInterview.answers;
+  const questions = getInterviewQuestions(activeInterview.scope, answers);
+  const foundIndex = questions.findIndex((q) => q.id === activeInterview.currentQuestionId);
+  const questionIndex = foundIndex >= 0 ? foundIndex : 0;
+  const currentQuestion = questions[questionIndex];
+  const isReview = currentQuestion.section === "review";
+  const progressPercent = Math.round(((questionIndex + 1) / questions.length) * 100);
+  const currentSectionIndex = Math.max(0, steps.indexOf(currentQuestion.section));
 
   function updateAnswers(patch: Partial<InterviewAnswers>) {
     if (!activeInterview) return;
@@ -374,22 +519,38 @@ export function MatchingInterviewSection({
     });
   }
 
-  function goToStep(nextStep: InterviewStepId) {
+  function goToQuestionIndex(nextIndex: number) {
     if (!activeInterview) return;
+    const clamped = Math.max(0, Math.min(questions.length - 1, nextIndex));
+    const target = questions[clamped];
     setStatusMessage("");
     setStatusError(false);
     setWeightConflicts([]);
-    onChangeInterview({ ...activeInterview, currentStep: nextStep });
+    onChangeInterview({
+      ...activeInterview,
+      currentStep: target.section,
+      currentQuestionId: target.id,
+    });
+  }
+
+  function jumpToSection(section: InterviewStepId) {
+    const idx = questions.findIndex((q) => q.section === section);
+    if (idx >= 0) {
+      goToQuestionIndex(idx);
+    }
   }
 
   async function handleSaveLater() {
     if (!activeInterview) return;
     setSavingDraft(true);
     setStatusError(false);
-    setStatusMessage("Saving interview draft…");
     try {
-      await onSaveDraft(activeInterview);
-      setStatusMessage("Interview draft saved. You can close this tab or resume anytime.");
+      await onSaveDraft({
+        ...activeInterview,
+        currentStep: currentQuestion.section,
+        currentQuestionId: currentQuestion.id,
+      });
+      setStatusMessage("Draft saved at this question. You can close this tab or resume anytime.");
     } catch {
       setStatusError(true);
       setStatusMessage("Could not save interview draft.");
@@ -496,7 +657,6 @@ export function MatchingInterviewSection({
   }
 
   async function handleConfirmAndSave() {
-    // Validate selected numeric setting inputs before sending.
     const nextSettings: Partial<MatchingSettingsInput> = { ...editedSettings };
     for (const field of selectedSettingFields) {
       if (field === "benefitsMode" || field === "unclearHybridOfficePolicy") continue;
@@ -516,7 +676,6 @@ export function MatchingInterviewSection({
       (nextSettings as Record<string, unknown>)[field] = parsed.value;
     }
 
-    // Validate selected preference multipliers before sending.
     const nextPreferences: SuggestedPreferenceItem[] = [];
     for (const item of editedPreferences) {
       if (!selectedPreferenceKeys.has(item.key)) {
@@ -550,7 +709,6 @@ export function MatchingInterviewSection({
     setConfirming(true);
     setStatusError(false);
     setWeightConflicts([]);
-    setStatusMessage("Applying selected settings and preferences…");
 
     try {
       const result = await confirmInterview(payload);
@@ -578,863 +736,1070 @@ export function MatchingInterviewSection({
     }
   }
 
-  const settingDiffRows = buildSettingsDiffRows(settings, editedSettings, settingExplanations);
-  const prefDiffRows = buildPreferenceDiffRows(preferences, editedPreferences);
+  const settingDiffRows = isReview
+    ? buildSettingsDiffRows(settings, editedSettings, settingExplanations)
+    : [];
+  const prefDiffRows = isReview ? buildPreferenceDiffRows(preferences, editedPreferences) : [];
 
-  return (
-    <section className="profile-section" aria-labelledby="active-interview-heading">
-      <div className="profile-section-header">
-        <div>
-          <h3 id="active-interview-heading">
-            {SCOPE_TITLES[activeInterview.scope]} — {STEP_LABELS[activeInterview.currentStep]}
-          </h3>
-          <p className="section-subtitle">
-            Step {stepIndex + 1} of {steps.length} · Unsaved answers stay in browser memory only until you save or confirm.
-          </p>
-        </div>
-        <div className="button-row">
-          <button
-            type="button"
-            className="secondary-button small-button"
-            disabled={disabled}
-            onClick={() => void handleSaveLater()}
-          >
-            {savingDraft ? "Saving…" : "Save & continue later"}
-          </button>
-          <button
-            type="button"
-            className="secondary-button small-button danger-button"
-            disabled={disabled}
-            onClick={() => void handleDiscard()}
-          >
-            {hasServerDraft ? "Discard draft" : "Discard"}
-          </button>
-        </div>
-      </div>
+  const matchedInterestQ = interestQuestionMap.get(currentQuestion.id);
+  const matchedBenefitQ = benefitQuestionMap.get(currentQuestion.id);
 
-      {activeInterview.currentStep === "skills" && (
-        <div className="profile-form">
-          <PresetSelector
-            legend="How closely should a job's skills match your approved profile to qualify automatically?"
-            name="skills-preset"
-            value={answers.skillsPreset}
-            disabled={disabled}
-            onChange={(next) => updateAnswers({ skillsPreset: next })}
-          />
+  function renderQuestionBody() {
+    if (currentQuestion.id === "skills_preset") {
+      return (
+        <PresetSelector
+          name="skills-preset"
+          value={answers.skillsPreset}
+          disabled={disabled}
+          onChange={(next) => updateAnswers({ skillsPreset: next })}
+        />
+      );
+    }
 
-          <fieldset className="toggle-fieldset">
-            <legend>
-              {answers.skillsPreset === "unsure"
-                ? "Follow-up: clarify your skills threshold"
-                : "Optional follow-up: essential vs. bonus emphasis & partial credit"}
-            </legend>
-            <div className="field-grid">
-              <div className="field">
-                <label htmlFor="iv-skills-strictness">
-                  When a posting lists skills you haven&apos;t used yet
-                </label>
-                <select
-                  id="iv-skills-strictness"
-                  value={answers.skillsFollowupStrictness}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    updateAnswers({
-                      skillsFollowupStrictness: event.target.value as InterviewAnswers["skillsFollowupStrictness"],
-                    })
-                  }
-                >
-                  <option value="flexible">
-                    Show stretch roles where I can learn on the job (suggests 0.55 if unsure)
-                  </option>
-                  <option value="balanced">
-                    Balance existing skills and growth (suggests 0.7 baseline if unsure)
-                  </option>
-                  <option value="must_haves">
-                    Prioritize roles where I meet most listed essentials (suggests 0.8 if unsure)
-                  </option>
-                </select>
-              </div>
-
-              <div className="field">
-                <label htmlFor="iv-skills-partial">
-                  Credit for partial or transferable skill matches
-                </label>
-                <select
-                  id="iv-skills-partial"
-                  value={answers.skillsFollowupPartial}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    updateAnswers({
-                      skillsFollowupPartial: event.target.value as InterviewAnswers["skillsFollowupPartial"],
-                    })
-                  }
-                >
-                  <option value="half">Standard half credit (0.5)</option>
-                  <option value="generous">Generous credit for adjacent tools (0.7)</option>
-                  <option value="strict">Conservative partial credit (0.25)</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="slider-control-card">
-              <div className="slider-header">
-                <label htmlFor="iv-skills-ratio-slider">
-                  Essential-to-bonus skill weight ratio
-                </label>
-                <span className="badge">{formatDecimalValue(answers.skillsRatio)} : 1</span>
-              </div>
-              <input
-                id="iv-skills-ratio-slider"
-                className="range-slider"
-                type="range"
-                min="0.5"
-                max="5"
-                step="0.1"
-                value={answers.skillsRatio}
-                aria-valuetext={`${formatDecimalValue(answers.skillsRatio)} to 1 essential to bonus ratio`}
-                onChange={(event) => updateAnswers({ skillsRatio: Number(event.target.value) })}
+    if (currentQuestion.id === "skills_tuning") {
+      return (
+        <div className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              htmlFor="iv-skills-strictness"
+              label="When a posting lists skills you haven't used yet"
+            >
+              <select
+                id="iv-skills-strictness"
+                value={answers.skillsFollowupStrictness}
                 disabled={disabled}
-              />
-              <p className="field-hint">
-                Default is 2.0 (essential requirements weigh twice as much as bonus skills).
-              </p>
+                onChange={(event) =>
+                  updateAnswers({
+                    skillsFollowupStrictness: event.target
+                      .value as InterviewAnswers["skillsFollowupStrictness"],
+                  })
+                }
+                className={inputClassName(false)}
+              >
+                <option value="flexible">
+                  Show stretch roles (suggests 0.55 if unsure)
+                </option>
+                <option value="balanced">
+                  Balance existing skills &amp; growth (suggests 0.7 if unsure)
+                </option>
+                <option value="must_haves">
+                  Meet most listed essentials (suggests 0.8 if unsure)
+                </option>
+              </select>
+            </Field>
+
+            <Field
+              htmlFor="iv-skills-partial"
+              label="Credit for partial / transferable skills"
+            >
+              <select
+                id="iv-skills-partial"
+                value={answers.skillsFollowupPartial}
+                disabled={disabled}
+                onChange={(event) =>
+                  updateAnswers({
+                    skillsFollowupPartial: event.target
+                      .value as InterviewAnswers["skillsFollowupPartial"],
+                  })
+                }
+                className={inputClassName(false)}
+              >
+                <option value="half">Standard half credit (0.5)</option>
+                <option value="generous">Generous credit for adjacent tools (0.7)</option>
+                <option value="strict">Conservative partial credit (0.25)</option>
+              </select>
+            </Field>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-border-subtle bg-surface-subtle/50 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="iv-skills-ratio-slider" className="text-sm font-medium text-ink-primary">
+                Essential-to-bonus skill weight ratio
+              </label>
+              <Badge variant="accent" className="tabular-nums">
+                {formatDecimalValue(answers.skillsRatio)} : 1
+              </Badge>
             </div>
-          </fieldset>
-        </div>
-      )}
-
-      {activeInterview.currentStep === "interests" && (
-        <div className="profile-form">
-          <PresetSelector
-            legend="How closely should a role align with your day-to-day, role, team, and industry interests?"
-            name="interests-preset"
-            value={answers.interestsPreset}
-            disabled={disabled}
-            onChange={(next) => updateAnswers({ interestsPreset: next })}
-          />
-
-          {answers.interestsPreset === "unsure" && (
-            <fieldset className="toggle-fieldset">
-              <legend>Follow-up: how selective should Interests matching be?</legend>
-              <div className="field">
-                <label htmlFor="iv-interests-openness">
-                  Pick the approach that fits your current search
-                </label>
-                <select
-                  id="iv-interests-openness"
-                  value={answers.interestsFollowupOpenness}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    updateAnswers({
-                      interestsFollowupOpenness: event.target.value as InterviewAnswers["interestsFollowupOpenness"],
-                    })
-                  }
-                >
-                  <option value="broad">Open to exploring varied work (suggests 0.55)</option>
-                  <option value="balanced">Solid interest alignment (suggests 0.7)</option>
-                  <option value="focused">Only roles closely matching my target work (suggests 0.8)</option>
-                </select>
-              </div>
-            </fieldset>
-          )}
-
-          <fieldset className="toggle-fieldset">
-            <legend>How much does each Interests dimension matter to you?</legend>
-            <div className="field-grid">
-              {DIMENSION_CHOICES.map((dim) => (
-                <div className="field" key={dim.key}>
-                  <label htmlFor={`iv-dim-${dim.pool}`}>{POOL_META[dim.pool].label}</label>
-                  <select
-                    id={`iv-dim-${dim.pool}`}
-                    value={answers[dim.key]}
-                    disabled={disabled}
-                    onChange={(event) =>
-                      updateAnswers({ [dim.key]: event.target.value as DimensionImportance })
-                    }
-                  >
-                    <option value="high">High priority (weight 1.5)</option>
-                    <option value="medium">Standard priority (weight 1.0)</option>
-                    <option value="low">Lower priority (weight 0.5)</option>
-                    <option value="skip">Do not score this dimension (weight 0.0)</option>
-                  </select>
-                  <p className="field-hint">{POOL_META[dim.pool].description}</p>
-                </div>
-              ))}
-            </div>
-          </fieldset>
-
-          {INTERVIEW_INTEREST_QUESTIONS.map((q) => (
-            <ScaleSelector
-              key={q.key}
-              legend={`${POOL_META[q.pool].label}: ${q.prompt}`}
-              name={`iv-q-${q.key}`}
-              value={answers.scaleResponses[q.key] ?? "unanswered"}
-              examples={q.examples}
-              unsureFollowup={q.unsureFollowup}
+            <input
+              id="iv-skills-ratio-slider"
+              type="range"
+              min="0.5"
+              max="5"
+              step="0.1"
+              value={answers.skillsRatio}
+              aria-valuetext={`${formatDecimalValue(answers.skillsRatio)} to 1 essential to bonus ratio`}
+              onChange={(event) => updateAnswers({ skillsRatio: Number(event.target.value) })}
               disabled={disabled}
-              onChange={(next) => updateScaleResponse(q.key, next)}
+              className="w-full cursor-pointer"
             />
+            <p className="text-xs text-ink-muted">
+              Default is 2.0 (essential requirements weigh twice as much as bonus skills).
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    if (currentQuestion.id === "interests_preset") {
+      return (
+        <PresetSelector
+          name="interests-preset"
+          value={answers.interestsPreset}
+          disabled={disabled}
+          onChange={(next) => updateAnswers({ interestsPreset: next })}
+        />
+      );
+    }
+
+    if (currentQuestion.id === "interests_unsure_followup") {
+      return (
+        <Field htmlFor="iv-interests-openness" label="How selective should Interests matching be?">
+          <select
+            id="iv-interests-openness"
+            value={answers.interestsFollowupOpenness}
+            disabled={disabled}
+            onChange={(event) =>
+              updateAnswers({
+                interestsFollowupOpenness: event.target
+                  .value as InterviewAnswers["interestsFollowupOpenness"],
+              })
+            }
+            className={inputClassName(false)}
+          >
+            <option value="broad">Open to exploring varied work (suggests 0.55)</option>
+            <option value="balanced">Solid interest alignment (suggests 0.7)</option>
+            <option value="focused">Only closely matching target work (suggests 0.8)</option>
+          </select>
+        </Field>
+      );
+    }
+
+    if (currentQuestion.id === "interests_dimensions") {
+      return (
+        <div className="grid gap-4 sm:grid-cols-2">
+          {DIMENSION_CHOICES.map((dim) => (
+            <Field
+              key={dim.key}
+              htmlFor={`iv-dim-${dim.pool}`}
+              label={POOL_META[dim.pool].label}
+              hint={POOL_META[dim.pool].description}
+            >
+              <select
+                id={`iv-dim-${dim.pool}`}
+                value={answers[dim.key]}
+                disabled={disabled}
+                onChange={(event) =>
+                  updateAnswers({ [dim.key]: event.target.value as DimensionImportance })
+                }
+                className={inputClassName(false)}
+              >
+                <option value="high">High priority (weight 1.5)</option>
+                <option value="medium">Standard priority (weight 1.0)</option>
+                <option value="low">Lower priority (weight 0.5)</option>
+                <option value="skip">Do not score this dimension (weight 0.0)</option>
+              </select>
+            </Field>
           ))}
         </div>
-      )}
+      );
+    }
 
-      {activeInterview.currentStep === "practical_fit" && (
-        <div className="profile-form">
-          <PresetSelector
-            legend="How closely must practical details (pay, location, remote/hybrid, language, contract) match?"
-            name="practical-preset"
-            value={answers.practicalPreset}
+    if (matchedInterestQ) {
+      return (
+        <SegmentedScalePicker
+          name={`iv-q-${matchedInterestQ.key}`}
+          value={answers.scaleResponses[matchedInterestQ.key] ?? "unanswered"}
+          examples={matchedInterestQ.examples}
+          unsureFollowup={matchedInterestQ.unsureFollowup}
+          disabled={disabled}
+          onChange={(next) => updateScaleResponse(matchedInterestQ.key, next)}
+        />
+      );
+    }
+
+    if (currentQuestion.id === "practical_preset") {
+      return (
+        <PresetSelector
+          name="practical-preset"
+          value={answers.practicalPreset}
+          disabled={disabled}
+          onChange={(next) => updateAnswers({ practicalPreset: next })}
+        />
+      );
+    }
+
+    if (currentQuestion.id === "practical_unsure_followup") {
+      return (
+        <Field htmlFor="iv-practical-openness" label="How flexible are your practical requirements?">
+          <select
+            id="iv-practical-openness"
+            value={answers.practicalFollowupOpenness}
             disabled={disabled}
-            onChange={(next) => updateAnswers({ practicalPreset: next })}
-          />
+            onChange={(event) =>
+              updateAnswers({
+                practicalFollowupOpenness: event.target
+                  .value as InterviewAnswers["practicalFollowupOpenness"],
+              })
+            }
+            className={inputClassName(false)}
+          >
+            <option value="flexible">Flexible for the right developer role (suggests 0.55)</option>
+            <option value="balanced">Standard practical fit (suggests 0.7)</option>
+            <option value="strict">Must meet almost all practical targets (suggests 0.8)</option>
+          </select>
+        </Field>
+      );
+    }
 
-          {answers.practicalPreset === "unsure" && (
-            <fieldset className="toggle-fieldset">
-              <legend>Follow-up: how flexible are your practical requirements?</legend>
-              <div className="field">
-                <label htmlFor="iv-practical-openness">Practical flexibility</label>
-                <select
-                  id="iv-practical-openness"
-                  value={answers.practicalFollowupOpenness}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    updateAnswers({
-                      practicalFollowupOpenness: event.target.value as InterviewAnswers["practicalFollowupOpenness"],
-                    })
-                  }
-                >
-                  <option value="flexible">Flexible for the right developer role (suggests 0.55)</option>
-                  <option value="balanced">Standard practical fit (suggests 0.7)</option>
-                  <option value="strict">Must meet almost all practical targets (suggests 0.8)</option>
-                </select>
-              </div>
-            </fieldset>
-          )}
-
-          <ScaleSelector
-            legend="Base salary: how important is meeting your target compensation?"
+    if (currentQuestion.id === "practical_salary") {
+      return (
+        <div className="space-y-4">
+          <SegmentedScalePicker
             name="iv-salary-scale"
             value={answers.salaryScale}
             examples="Set your preferred target (scores 1.0) and zero-score cutoff (scores 0.0). Posted ranges score both ends."
-            unsureFollowup="You can mark 'I'm not sure yet' now and refine numbers in Matching settings once you see local role ranges."
+            unsureFollowup="You can mark 'I'm not sure yet' now and refine numbers in Scoring settings once you see local role ranges."
             disabled={disabled}
             onChange={(next) => updateAnswers({ salaryScale: next })}
           />
-
           {answers.salaryScale !== "unanswered" &&
             answers.salaryScale !== "0" &&
             answers.salaryScale !== "unsure" && (
-              <div className="inline-card-form">
-                <div className="field-grid matching-three-col">
-                  <div className="field">
-                    <label htmlFor="iv-salary-target">Preferred target (1.0)</label>
-                    <input
-                      id="iv-salary-target"
-                      type="number"
-                      min="0"
-                      step="100"
-                      value={answers.salaryTarget}
-                      disabled={disabled}
-                      onChange={(event) => updateAnswers({ salaryTarget: event.target.value })}
-                    />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="iv-salary-zero">Zero-score floor (0.0)</label>
-                    <input
-                      id="iv-salary-zero"
-                      type="number"
-                      min="0"
-                      step="100"
-                      value={answers.salaryZero}
-                      disabled={disabled}
-                      onChange={(event) => updateAnswers({ salaryZero: event.target.value })}
-                    />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="iv-salary-unit">Unit</label>
-                    <input
-                      id="iv-salary-unit"
-                      type="text"
-                      maxLength={40}
-                      value={answers.salaryUnit}
-                      disabled={disabled}
-                      onChange={(event) => updateAnswers({ salaryUnit: event.target.value })}
-                    />
-                  </div>
-                </div>
+              <div className="grid gap-3 rounded-xl border border-border-subtle bg-surface-subtle/50 p-4 sm:grid-cols-3">
+                <Field htmlFor="iv-salary-target" label="Preferred target (1.0)">
+                  <input
+                    id="iv-salary-target"
+                    type="number"
+                    min="0"
+                    step="100"
+                    value={answers.salaryTarget}
+                    disabled={disabled}
+                    onChange={(event) => updateAnswers({ salaryTarget: event.target.value })}
+                    className={inputClassName(false, "tabular-nums")}
+                  />
+                </Field>
+                <Field htmlFor="iv-salary-zero" label="Zero-score floor (0.0)">
+                  <input
+                    id="iv-salary-zero"
+                    type="number"
+                    min="0"
+                    step="100"
+                    value={answers.salaryZero}
+                    disabled={disabled}
+                    onChange={(event) => updateAnswers({ salaryZero: event.target.value })}
+                    className={inputClassName(false, "tabular-nums")}
+                  />
+                </Field>
+                <Field htmlFor="iv-salary-unit" label="Unit">
+                  <input
+                    id="iv-salary-unit"
+                    type="text"
+                    maxLength={40}
+                    value={answers.salaryUnit}
+                    disabled={disabled}
+                    onChange={(event) => updateAnswers({ salaryUnit: event.target.value })}
+                    className={inputClassName(false)}
+                  />
+                </Field>
               </div>
             )}
+        </div>
+      );
+    }
 
-          <fieldset className="interview-question-card">
-            <legend>Work arrangement: remote, hybrid, or on-site</legend>
-            <div className="field-grid">
-              <div className="field">
-                <label htmlFor="iv-work-choice">Preferred arrangement</label>
-                <select
-                  id="iv-work-choice"
-                  value={answers.workArrangementChoice}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    updateAnswers({
-                      workArrangementChoice: event.target.value as InterviewAnswers["workArrangementChoice"],
-                    })
-                  }
-                >
-                  <option value="unanswered">Skip for now</option>
-                  <option value="remote_first">Remote-first (remote 1.0, hybrid 0.6, on-site 0.1)</option>
-                  <option value="hybrid_flexible">Flexible hybrid (hybrid 1.0, remote 0.9, on-site 0.4)</option>
-                  <option value="onsite_preferred">On-site preferred (on-site 1.0, hybrid 0.7, remote 0.2)</option>
-                  <option value="unsure">I&apos;m not sure yet</option>
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="iv-work-scale">Importance</label>
-                <select
-                  id="iv-work-scale"
-                  value={answers.workArrangementScale}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    updateAnswers({
-                      workArrangementScale: event.target.value as InterviewScaleAnswer,
-                    })
-                  }
-                >
-                  {SCALE_BUTTONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                  <option value="unanswered">Default (Strongly prefer if chosen)</option>
-                </select>
-              </div>
-            </div>
+    if (currentQuestion.id === "practical_work_arrangement") {
+      return (
+        <div className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field htmlFor="iv-work-choice" label="Preferred arrangement">
+              <select
+                id="iv-work-choice"
+                value={answers.workArrangementChoice}
+                disabled={disabled}
+                onChange={(event) =>
+                  updateAnswers({
+                    workArrangementChoice: event.target
+                      .value as InterviewAnswers["workArrangementChoice"],
+                  })
+                }
+                className={inputClassName(false)}
+              >
+                <option value="unanswered">Skip for now</option>
+                <option value="remote_first">Remote-first (remote 1.0, hybrid 0.6, on-site 0.1)</option>
+                <option value="hybrid_flexible">Flexible hybrid (hybrid 1.0, remote 0.9, on-site 0.4)</option>
+                <option value="onsite_preferred">On-site preferred (on-site 1.0, hybrid 0.7, remote 0.2)</option>
+                <option value="unsure">I&apos;m not sure yet</option>
+              </select>
+            </Field>
+            <Field htmlFor="iv-work-scale" label="Importance">
+              <select
+                id="iv-work-scale"
+                value={answers.workArrangementScale}
+                disabled={disabled}
+                onChange={(event) =>
+                  updateAnswers({
+                    workArrangementScale: event.target.value as InterviewScaleAnswer,
+                  })
+                }
+                className={inputClassName(false)}
+              >
+                <option value="unanswered">Default (Strongly prefer if chosen)</option>
+                {SCALE_SEGMENTS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+                <option value="unsure">I&apos;m not sure yet</option>
+              </select>
+            </Field>
+          </div>
+          {answers.workArrangementChoice === "onsite_preferred" && (
+            <Field
+              htmlFor="iv-hybrid-policy"
+              label="If a hybrid role doesn't state whether daily office access is available"
+            >
+              <select
+                id="iv-hybrid-policy"
+                value={answers.unclearHybridOfficePolicy}
+                disabled={disabled}
+                onChange={(event) =>
+                  updateAnswers({
+                    unclearHybridOfficePolicy: event.target.value as HybridOfficePolicy,
+                  })
+                }
+                className={inputClassName(false)}
+              >
+                <option value="needs_review">Needs review — ask me to confirm daily office access</option>
+                <option value="pass">Pass — assume daily office access (1.0)</option>
+              </select>
+            </Field>
+          )}
+        </div>
+      );
+    }
 
-            {answers.workArrangementChoice === "onsite_preferred" && (
-              <div className="field">
-                <label htmlFor="iv-hybrid-policy">
-                  If a hybrid role does not state whether daily office access is available
-                </label>
-                <select
-                  id="iv-hybrid-policy"
-                  value={answers.unclearHybridOfficePolicy}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    updateAnswers({
-                      unclearHybridOfficePolicy: event.target.value as HybridOfficePolicy,
-                    })
-                  }
-                >
-                  <option value="needs_review">Needs review — ask me to confirm daily office access</option>
-                  <option value="pass">Pass — assume daily office access (1.0)</option>
-                </select>
-              </div>
-            )}
-          </fieldset>
-
-          <ScaleSelector
-            legend="Location & commute time: how important is keeping your commute short?"
+    if (currentQuestion.id === "practical_commute") {
+      return (
+        <div className="space-y-4">
+          <SegmentedScalePicker
             name="iv-commute-scale"
             value={answers.commuteScale}
             examples="Example: 25 minutes or less scores 1.0, scaling down to 0.0 at 75 minutes."
             disabled={disabled}
             onChange={(next) => updateAnswers({ commuteScale: next })}
           />
-
           {answers.commuteScale !== "unanswered" &&
             answers.commuteScale !== "0" &&
             answers.commuteScale !== "unsure" && (
-              <div className="inline-card-form">
-                <div className="field-grid">
-                  <div className="field">
-                    <label htmlFor="iv-commute-target">Preferred max commute (minutes, scores 1.0)</label>
-                    <input
-                      id="iv-commute-target"
-                      type="number"
-                      min="0"
-                      step="5"
-                      value={answers.commuteTarget}
-                      disabled={disabled}
-                      onChange={(event) => updateAnswers({ commuteTarget: event.target.value })}
-                    />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="iv-commute-zero">Too long commute (minutes, scores 0.0)</label>
-                    <input
-                      id="iv-commute-zero"
-                      type="number"
-                      min="0"
-                      step="5"
-                      value={answers.commuteZero}
-                      disabled={disabled}
-                      onChange={(event) => updateAnswers({ commuteZero: event.target.value })}
-                    />
-                  </div>
-                </div>
+              <div className="grid gap-3 rounded-xl border border-border-subtle bg-surface-subtle/50 p-4 sm:grid-cols-2">
+                <Field htmlFor="iv-commute-target" label="Preferred max commute (minutes, 1.0)">
+                  <input
+                    id="iv-commute-target"
+                    type="number"
+                    min="0"
+                    step="5"
+                    value={answers.commuteTarget}
+                    disabled={disabled}
+                    onChange={(event) => updateAnswers({ commuteTarget: event.target.value })}
+                    className={inputClassName(false, "tabular-nums")}
+                  />
+                </Field>
+                <Field htmlFor="iv-commute-zero" label="Too long commute (minutes, 0.0)">
+                  <input
+                    id="iv-commute-zero"
+                    type="number"
+                    min="0"
+                    step="5"
+                    value={answers.commuteZero}
+                    disabled={disabled}
+                    onChange={(event) => updateAnswers({ commuteZero: event.target.value })}
+                    className={inputClassName(false, "tabular-nums")}
+                  />
+                </Field>
               </div>
             )}
+        </div>
+      );
+    }
 
-          <ScaleSelector
-            legend="Working languages: how important is matching your preferred team language(s)?"
+    if (currentQuestion.id === "practical_languages") {
+      return (
+        <div className="space-y-4">
+          <SegmentedScalePicker
             name="iv-lang-scale"
             value={answers.languagesScale}
             examples="Example: English-first engineering team, or Finnish + English workplace."
             disabled={disabled}
             onChange={(next) => updateAnswers({ languagesScale: next })}
           />
-
           {answers.languagesScale !== "unanswered" && (
-            <div className="field">
-              <label htmlFor="iv-lang-notes">Preferred working language(s)</label>
+            <Field htmlFor="iv-lang-notes" label="Preferred working language(s)">
               <input
                 id="iv-lang-notes"
                 type="text"
                 maxLength={500}
+                placeholder="e.g. English, Finnish"
                 value={answers.languagesNotes}
                 disabled={disabled}
                 onChange={(event) => updateAnswers({ languagesNotes: event.target.value })}
+                className={inputClassName(false)}
               />
-            </div>
+            </Field>
           )}
-
-          <div className="field-grid">
-            <fieldset className="interview-question-card">
-              <legend>Contract type</legend>
-              <div className="field">
-                <label htmlFor="iv-contract-choice">Preference</label>
-                <select
-                  id="iv-contract-choice"
-                  value={answers.contractChoice}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    updateAnswers({
-                      contractChoice: event.target.value as InterviewAnswers["contractChoice"],
-                    })
-                  }
-                >
-                  <option value="unanswered">Skip for now</option>
-                  <option value="permanent">Permanent preferred</option>
-                  <option value="either">Permanent or fixed-term</option>
-                  <option value="unsure">I&apos;m not sure yet</option>
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="iv-contract-scale">Scale</label>
-                <select
-                  id="iv-contract-scale"
-                  value={answers.contractScale}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    updateAnswers({ contractScale: event.target.value as InterviewScaleAnswer })
-                  }
-                >
-                  <option value="unanswered">Default (Nice to have if chosen)</option>
-                  {SCALE_BUTTONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </fieldset>
-
-            <fieldset className="interview-question-card">
-              <legend>Target seniority</legend>
-              <div className="field">
-                <label htmlFor="iv-seniority-choice">Target level</label>
-                <select
-                  id="iv-seniority-choice"
-                  value={answers.seniorityChoice}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    updateAnswers({
-                      seniorityChoice: event.target.value as InterviewAnswers["seniorityChoice"],
-                    })
-                  }
-                >
-                  <option value="unanswered">Skip for now</option>
-                  <option value="junior_entry">Junior / entry-level developer</option>
-                  <option value="mid_level">Mid-level developer</option>
-                  <option value="any">Open across levels</option>
-                  <option value="unsure">I&apos;m not sure yet</option>
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="iv-seniority-scale">Scale</label>
-                <select
-                  id="iv-seniority-scale"
-                  value={answers.seniorityScale}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    updateAnswers({ seniorityScale: event.target.value as InterviewScaleAnswer })
-                  }
-                >
-                  <option value="unanswered">Default (Nice to have if chosen)</option>
-                  {SCALE_BUTTONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </fieldset>
-          </div>
-
-          <ScaleSelector
-            legend="Business travel: do you prefer roles with minimal work travel?"
-            name="iv-travel-scale"
-            value={answers.travelScale}
-            examples="Example: occasional team offsites are fine, but frequent client travel is avoided."
-            disabled={disabled}
-            onChange={(next) => updateAnswers({ travelScale: next })}
-          />
-
-          <fieldset className="toggle-fieldset">
-            <legend>Benefits &amp; perks scoring mode</legend>
-            <div className="field-grid">
-              <div className="field">
-                <label htmlFor="iv-benefits-mode">Benefits mode</label>
-                <select
-                  id="iv-benefits-mode"
-                  value={answers.benefitsMode}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    updateAnswers({ benefitsMode: event.target.value as BenefitsMode })
-                  }
-                >
-                  <option value="capped_bonus">Capped bonus (default — perks only add a boost)</option>
-                  <option value="weighted">Weighted — perks share weight with core criteria</option>
-                </select>
-              </div>
-              {answers.benefitsMode === "capped_bonus" && (
-                <div className="field">
-                  <label htmlFor="iv-benefits-bonus">Max bonus (0.0 to 0.5)</label>
-                  <input
-                    id="iv-benefits-bonus"
-                    type="number"
-                    min="0"
-                    max="0.5"
-                    step="0.05"
-                    value={answers.benefitsMaxBonus}
-                    disabled={disabled}
-                    onChange={(event) => updateAnswers({ benefitsMaxBonus: event.target.value })}
-                  />
-                </div>
-              )}
-            </div>
-          </fieldset>
-
-          {INTERVIEW_BENEFIT_QUESTIONS.map((q) => (
-            <ScaleSelector
-              key={q.key}
-              legend={`Benefit: ${q.prompt}`}
-              name={`iv-q-${q.key}`}
-              value={answers.scaleResponses[q.key] ?? "unanswered"}
-              examples={q.examples}
-              unsureFollowup={q.unsureFollowup}
-              disabled={disabled}
-              onChange={(next) => updateScaleResponse(q.key, next)}
-            />
-          ))}
         </div>
-      )}
+      );
+    }
 
-      {activeInterview.currentStep === "review" && (
-        <div className="profile-form">
-          <p className="field-hint">
-            Review every suggested change side by side against your current saved configuration. Uncheck anything you want to leave as-is, or adjust suggested values directly before clicking <strong>Confirm &amp; save</strong>.
-          </p>
+    if (currentQuestion.id === "practical_contract") {
+      return (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field htmlFor="iv-contract-choice" label="Contract preference">
+            <select
+              id="iv-contract-choice"
+              value={answers.contractChoice}
+              disabled={disabled}
+              onChange={(event) =>
+                updateAnswers({
+                  contractChoice: event.target.value as InterviewAnswers["contractChoice"],
+                })
+              }
+              className={inputClassName(false)}
+            >
+              <option value="unanswered">Skip for now</option>
+              <option value="permanent">Permanent preferred</option>
+              <option value="either">Permanent or fixed-term</option>
+              <option value="unsure">I&apos;m not sure yet</option>
+            </select>
+          </Field>
+          <Field htmlFor="iv-contract-scale" label="Importance">
+            <select
+              id="iv-contract-scale"
+              value={answers.contractScale}
+              disabled={disabled}
+              onChange={(event) =>
+                updateAnswers({ contractScale: event.target.value as InterviewScaleAnswer })
+              }
+              className={inputClassName(false)}
+            >
+              <option value="unanswered">Default (Nice to have if chosen)</option>
+              {SCALE_SEGMENTS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+              <option value="unsure">I&apos;m not sure yet</option>
+            </select>
+          </Field>
+        </div>
+      );
+    }
 
-          {settingDiffRows.length > 0 && (
-            <fieldset className="toggle-fieldset">
-              <legend>Suggested settings: Current vs. Suggested</legend>
-              <div className="diff-table-wrap">
-                <table className="diff-table">
-                  <thead>
-                    <tr>
-                      <th>Apply</th>
-                      <th>Setting</th>
-                      <th>Current</th>
-                      <th>Suggested (editable)</th>
-                      <th>Why</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {settingDiffRows.map((row) => {
-                      const checked = selectedSettingFields.has(row.field);
-                      return (
-                        <tr key={row.field}>
-                          <td>
-                            <input
-                              type="checkbox"
-                              aria-label={`Apply ${row.label}`}
-                              checked={checked}
+    if (currentQuestion.id === "practical_seniority") {
+      return (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field htmlFor="iv-seniority-choice" label="Target level">
+            <select
+              id="iv-seniority-choice"
+              value={answers.seniorityChoice}
+              disabled={disabled}
+              onChange={(event) =>
+                updateAnswers({
+                  seniorityChoice: event.target.value as InterviewAnswers["seniorityChoice"],
+                })
+              }
+              className={inputClassName(false)}
+            >
+              <option value="unanswered">Skip for now</option>
+              <option value="junior_entry">Junior / entry-level developer</option>
+              <option value="mid_level">Mid-level developer</option>
+              <option value="any">Open across levels</option>
+              <option value="unsure">I&apos;m not sure yet</option>
+            </select>
+          </Field>
+          <Field htmlFor="iv-seniority-scale" label="Importance">
+            <select
+              id="iv-seniority-scale"
+              value={answers.seniorityScale}
+              disabled={disabled}
+              onChange={(event) =>
+                updateAnswers({ seniorityScale: event.target.value as InterviewScaleAnswer })
+              }
+              className={inputClassName(false)}
+            >
+              <option value="unanswered">Default (Nice to have if chosen)</option>
+              {SCALE_SEGMENTS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+              <option value="unsure">I&apos;m not sure yet</option>
+            </select>
+          </Field>
+        </div>
+      );
+    }
+
+    if (currentQuestion.id === "practical_travel") {
+      return (
+        <SegmentedScalePicker
+          name="iv-travel-scale"
+          value={answers.travelScale}
+          examples="Example: occasional team offsites are fine, but frequent client travel is avoided."
+          disabled={disabled}
+          onChange={(next) => updateAnswers({ travelScale: next })}
+        />
+      );
+    }
+
+    if (currentQuestion.id === "practical_benefits_mode") {
+      return (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field htmlFor="iv-benefits-mode" label="Benefits mode">
+            <select
+              id="iv-benefits-mode"
+              value={answers.benefitsMode}
+              disabled={disabled}
+              onChange={(event) =>
+                updateAnswers({ benefitsMode: event.target.value as BenefitsMode })
+              }
+              className={inputClassName(false)}
+            >
+              <option value="capped_bonus">Capped bonus (default — perks only add a boost)</option>
+              <option value="weighted">Weighted — perks share weight with core criteria</option>
+            </select>
+          </Field>
+          {answers.benefitsMode === "capped_bonus" && (
+            <Field htmlFor="iv-benefits-bonus" label="Max bonus (0.0 to 0.5)">
+              <input
+                id="iv-benefits-bonus"
+                type="number"
+                min="0"
+                max="0.5"
+                step="0.05"
+                value={answers.benefitsMaxBonus}
+                disabled={disabled}
+                onChange={(event) => updateAnswers({ benefitsMaxBonus: event.target.value })}
+                className={inputClassName(false, "tabular-nums")}
+              />
+            </Field>
+          )}
+        </div>
+      );
+    }
+
+    if (matchedBenefitQ) {
+      return (
+        <SegmentedScalePicker
+          name={`iv-q-${matchedBenefitQ.key}`}
+          value={answers.scaleResponses[matchedBenefitQ.key] ?? "unanswered"}
+          examples={matchedBenefitQ.examples}
+          unsureFollowup={matchedBenefitQ.unsureFollowup}
+          disabled={disabled}
+          onChange={(next) => updateScaleResponse(matchedBenefitQ.key, next)}
+        />
+      );
+    }
+
+    // Review diff screen
+    return (
+      <div className="space-y-5">
+        {settingDiffRows.length > 0 && (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-semibold text-ink-primary">
+                Suggested settings ({selectedSettingFields.size}/{settingDiffRows.length} selected)
+              </h4>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={disabled}
+                  onClick={() =>
+                    setSelectedSettingFields(new Set(settingDiffRows.map((row) => row.field)))
+                  }
+                >
+                  Select all
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={disabled}
+                  onClick={() => setSelectedSettingFields(new Set())}
+                >
+                  Select none
+                </Button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-border-subtle">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="bg-surface-subtle text-ink-secondary">
+                  <tr>
+                    <th className="px-3 py-2.5 font-semibold">Apply</th>
+                    <th className="px-3 py-2.5 font-semibold">Setting</th>
+                    <th className="px-3 py-2.5 font-semibold">Current</th>
+                    <th className="px-3 py-2.5 font-semibold">Suggested (editable)</th>
+                    <th className="px-3 py-2.5 font-semibold">Why</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-subtle">
+                  {settingDiffRows.map((row) => {
+                    const checked = selectedSettingFields.has(row.field);
+                    return (
+                      <tr
+                        key={row.field}
+                        className={checked ? "bg-surface-card" : "bg-surface-subtle/30 opacity-65"}
+                      >
+                        <td className="px-3 py-2.5">
+                          <input
+                            type="checkbox"
+                            aria-label={`Apply ${row.label}`}
+                            checked={checked}
+                            disabled={disabled}
+                            onChange={(event) => {
+                              const next = new Set(selectedSettingFields);
+                              if (event.target.checked) next.add(row.field);
+                              else next.delete(row.field);
+                              setSelectedSettingFields(next);
+                            }}
+                          />
+                        </td>
+                        <th className="px-3 py-2.5 font-medium text-ink-primary">{row.label}</th>
+                        <td className="tabular-nums px-3 py-2.5 text-ink-secondary">
+                          {row.currentDisplay}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          {row.field === "benefitsMode" ? (
+                            <select
+                              aria-label={`Suggested ${row.label}`}
+                              value={String(editedSettings.benefitsMode ?? "capped_bonus")}
                               disabled={disabled}
-                              onChange={(event) => {
-                                const next = new Set(selectedSettingFields);
-                                if (event.target.checked) next.add(row.field);
-                                else next.delete(row.field);
-                                setSelectedSettingFields(next);
-                              }}
+                              onChange={(event) =>
+                                handleEditedSettingTextChange("benefitsMode", event.target.value)
+                              }
+                              className={inputClassName(false, "!py-1 !px-2 !text-xs min-w-[8rem]")}
+                            >
+                              {BENEFITS_MODES.map((m) => (
+                                <option key={m} value={m}>
+                                  {m === "capped_bonus" ? "Capped bonus" : "Weighted"}
+                                </option>
+                              ))}
+                            </select>
+                          ) : row.field === "unclearHybridOfficePolicy" ? (
+                            <select
+                              aria-label={`Suggested ${row.label}`}
+                              value={String(
+                                editedSettings.unclearHybridOfficePolicy ?? "needs_review",
+                              )}
+                              disabled={disabled}
+                              onChange={(event) =>
+                                handleEditedSettingTextChange(
+                                  "unclearHybridOfficePolicy",
+                                  event.target.value,
+                                )
+                              }
+                              className={inputClassName(false, "!py-1 !px-2 !text-xs min-w-[8rem]")}
+                            >
+                              {HYBRID_OFFICE_POLICIES.map((p) => (
+                                <option key={p} value={p}>
+                                  {p === "needs_review" ? "Needs review" : "Pass (assume access)"}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type="number"
+                              step="0.05"
+                              min="0"
+                              aria-label={`Suggested ${row.label}`}
+                              value={settingTextInputs[row.field] ?? row.suggestedDisplay}
+                              disabled={disabled}
+                              onChange={(event) =>
+                                handleEditedSettingTextChange(row.field, event.target.value)
+                              }
+                              className={inputClassName(
+                                false,
+                                "tabular-nums !w-24 !py-1 !px-2 !text-xs",
+                              )}
                             />
-                          </td>
-                          <th>{row.label}</th>
-                          <td>{row.currentDisplay}</td>
-                          <td>
-                            {row.field === "benefitsMode" ? (
-                              <select
-                                aria-label={`Suggested ${row.label}`}
-                                value={String(editedSettings.benefitsMode ?? "capped_bonus")}
-                                disabled={disabled}
-                                onChange={(event) =>
-                                  handleEditedSettingTextChange("benefitsMode", event.target.value)
-                                }
-                              >
-                                {BENEFITS_MODES.map((m) => (
-                                  <option key={m} value={m}>
-                                    {m === "capped_bonus" ? "Capped bonus" : "Weighted"}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : row.field === "unclearHybridOfficePolicy" ? (
-                              <select
-                                aria-label={`Suggested ${row.label}`}
-                                value={String(editedSettings.unclearHybridOfficePolicy ?? "needs_review")}
-                                disabled={disabled}
-                                onChange={(event) =>
-                                  handleEditedSettingTextChange("unclearHybridOfficePolicy", event.target.value)
-                                }
-                              >
-                                {HYBRID_OFFICE_POLICIES.map((p) => (
-                                  <option key={p} value={p}>
-                                    {p === "needs_review" ? "Needs review" : "Pass (assume access)"}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : (
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-ink-muted">{row.explanation}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {prefDiffRows.length > 0 ? (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-semibold text-ink-primary">
+                Suggested preferences ({selectedPreferenceKeys.size}/{prefDiffRows.length} selected)
+              </h4>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={disabled}
+                  onClick={() =>
+                    setSelectedPreferenceKeys(new Set(prefDiffRows.map((row) => row.key)))
+                  }
+                >
+                  Select all
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={disabled}
+                  onClick={() => setSelectedPreferenceKeys(new Set())}
+                >
+                  Select none
+                </Button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-border-subtle">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="bg-surface-subtle text-ink-secondary">
+                  <tr>
+                    <th className="px-3 py-2.5 font-semibold">Apply</th>
+                    <th className="px-3 py-2.5 font-semibold">Preference</th>
+                    <th className="px-3 py-2.5 font-semibold">Change</th>
+                    <th className="px-3 py-2.5 font-semibold">Current</th>
+                    <th className="px-3 py-2.5 font-semibold">Suggested (editable)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-subtle">
+                  {prefDiffRows.map((row) => {
+                    const checked = selectedPreferenceKeys.has(row.key);
+                    const scaleSelectValue: InterviewScaleAnswer =
+                      row.item.input.status === "unsure"
+                        ? "unsure"
+                        : (String(row.item.input.preferenceValue ?? 0) as InterviewScaleAnswer);
+                    const missingNumericBounds =
+                      row.item.input.valueType === "numeric_range" &&
+                      (row.item.input.targetValue === null ||
+                        row.item.input.zeroScoreValue === null);
+
+                    return (
+                      <tr
+                        key={row.key}
+                        className={checked ? "bg-surface-card" : "bg-surface-subtle/30 opacity-65"}
+                      >
+                        <td className="px-3 py-2.5">
+                          <input
+                            type="checkbox"
+                            aria-label={`Apply ${row.label}`}
+                            checked={checked}
+                            disabled={disabled}
+                            onChange={(event) => {
+                              const next = new Set(selectedPreferenceKeys);
+                              if (event.target.checked) next.add(row.key);
+                              else next.delete(row.key);
+                              setSelectedPreferenceKeys(next);
+                            }}
+                          />
+                        </td>
+                        <th className="space-y-1 px-3 py-2.5">
+                          <div className="font-medium text-ink-primary">{row.label}</div>
+                          <Badge variant="neutral">{POOL_META[row.pool].label}</Badge>
+                        </th>
+                        <td className="px-3 py-2.5">
+                          <Badge
+                            variant={
+                              row.changeType === "new"
+                                ? "positive"
+                                : row.changeType === "update"
+                                  ? "warning"
+                                  : "neutral"
+                            }
+                          >
+                            {row.changeType === "new"
+                              ? "New"
+                              : row.changeType === "update"
+                                ? "Update"
+                                : "Unchanged"}
+                          </Badge>
+                        </td>
+                        <td className="px-3 py-2.5 text-ink-secondary">{row.currentSummary}</td>
+                        <td className="px-3 py-2.5">
+                          <div className="space-y-1.5 min-w-[12rem]">
+                            <select
+                              aria-label={`Suggested level for ${row.label}`}
+                              value={scaleSelectValue}
+                              disabled={disabled}
+                              onChange={(event) =>
+                                updateSuggestedPrefScale(
+                                  row.key,
+                                  event.target.value as InterviewScaleAnswer,
+                                )
+                              }
+                              className={inputClassName(false, "!py-1 !px-2 !text-xs")}
+                            >
+                              {PREFERENCE_SCALE_OPTIONS.map((opt) => (
+                                <option
+                                  key={opt.value}
+                                  value={String(opt.value)}
+                                  disabled={missingNumericBounds && opt.value !== 0}
+                                >
+                                  {opt.label} ({formatDecimalValue(opt.value)})
+                                </option>
+                              ))}
+                              <option value="unsure">I&apos;m not sure yet</option>
+                            </select>
+
+                            <div className="flex items-center gap-2">
+                              <span className="text-[11px] text-ink-muted">Multiplier</span>
                               <input
                                 type="number"
-                                step="0.05"
                                 min="0"
-                                aria-label={`Suggested ${row.label}`}
-                                value={settingTextInputs[row.field] ?? row.suggestedDisplay}
+                                max="1000"
+                                step="0.1"
+                                aria-label={`Multiplier for ${row.label}`}
+                                value={
+                                  prefMultiplierInputs[row.key] ??
+                                  formatDecimalValue(row.item.input.multiplier)
+                                }
                                 disabled={disabled}
                                 onChange={(event) =>
-                                  handleEditedSettingTextChange(row.field, event.target.value)
+                                  updateSuggestedPrefMultiplier(row.key, event.target.value)
                                 }
+                                className={inputClassName(
+                                  false,
+                                  "tabular-nums !w-20 !py-1 !px-2 !text-xs",
+                                )}
                               />
-                            )}
-                          </td>
-                          <td className="field-hint">{row.explanation}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </fieldset>
-          )}
-
-          {prefDiffRows.length > 0 ? (
-            <fieldset className="toggle-fieldset">
-              <legend>Suggested preferences: Current vs. Suggested</legend>
-              <div className="diff-table-wrap">
-                <table className="diff-table">
-                  <thead>
-                    <tr>
-                      <th>Apply</th>
-                      <th>Preference</th>
-                      <th>Change</th>
-                      <th>Current</th>
-                      <th>Suggested (editable level)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {prefDiffRows.map((row) => {
-                      const checked = selectedPreferenceKeys.has(row.key);
-                      const scaleSelectValue: InterviewScaleAnswer =
-                        row.item.input.status === "unsure"
-                          ? "unsure"
-                          : (String(row.item.input.preferenceValue ?? 0) as InterviewScaleAnswer);
-                      const missingNumericBounds =
-                        row.item.input.valueType === "numeric_range" &&
-                        (row.item.input.targetValue === null || row.item.input.zeroScoreValue === null);
-                      return (
-                        <tr key={row.key}>
-                          <td>
-                            <input
-                              type="checkbox"
-                              aria-label={`Apply ${row.label}`}
-                              checked={checked}
-                              disabled={disabled}
-                              onChange={(event) => {
-                                const next = new Set(selectedPreferenceKeys);
-                                if (event.target.checked) next.add(row.key);
-                                else next.delete(row.key);
-                                setSelectedPreferenceKeys(next);
-                              }}
-                            />
-                          </td>
-                          <th>
-                            <div>{row.label}</div>
-                            <span className="badge">{POOL_META[row.pool].label}</span>
-                          </th>
-                          <td>
-                            <span
-                              className={
-                                row.changeType === "new"
-                                  ? "badge badge-confirmed"
-                                  : row.changeType === "update"
-                                    ? "badge badge-unconfirmed"
-                                    : "badge"
-                              }
-                            >
-                              {row.changeType === "new"
-                                ? "New"
-                                : row.changeType === "update"
-                                  ? "Update"
-                                  : "Unchanged"}
-                            </span>
-                          </td>
-                          <td>{row.currentSummary}</td>
-                          <td>
-                            <div className="diff-pref-edit">
-                              <select
-                                aria-label={`Suggested level for ${row.label}`}
-                                value={scaleSelectValue}
-                                disabled={disabled}
-                                onChange={(event) =>
-                                  updateSuggestedPrefScale(
-                                    row.key,
-                                    event.target.value as InterviewScaleAnswer,
-                                  )
-                                }
-                              >
-                                {PREFERENCE_SCALE_OPTIONS.map((opt) => (
-                                  <option
-                                    key={opt.value}
-                                    value={String(opt.value)}
-                                    disabled={missingNumericBounds && opt.value !== 0}
-                                  >
-                                    {opt.label} ({formatDecimalValue(opt.value)})
-                                  </option>
-                                ))}
-                                <option value="unsure">I&apos;m not sure yet</option>
-                              </select>
-                              <label className="field">
-                                <span className="field-hint">Multiplier (0–1000)</span>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  max="1000"
-                                  step="0.1"
-                                  aria-label={`Multiplier for ${row.label}`}
-                                  value={
-                                    prefMultiplierInputs[row.key] ??
-                                    formatDecimalValue(row.item.input.multiplier)
-                                  }
-                                  disabled={disabled}
-                                  onChange={(event) =>
-                                    updateSuggestedPrefMultiplier(row.key, event.target.value)
-                                  }
-                                />
-                              </label>
-                              <span className="field-hint">{row.suggestedSummary}</span>
-                              {missingNumericBounds && (
-                                <span className="field-hint">
-                                  Go back to Practical fit to set differing target and zero-score bounds before activating this numeric criterion.
-                                </span>
-                              )}
                             </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </fieldset>
-          ) : (
-            <p className="field-hint">
-              No new preference answers were selected in this interview — only your selected settings above will be updated.
+
+                            {missingNumericBounds && (
+                              <p className="text-[11px] text-warning-ink">
+                                Go back to Base salary to set differing target and floor bounds.
+                              </p>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : (
+          <p className="text-xs text-ink-secondary">
+            No new preference answers were selected — only your selected settings above will be
+            updated.
+          </p>
+        )}
+
+        {weightConflicts.length > 0 && (
+          <AlertBanner variant="error" title="Pool weight rule conflict (409)">
+            <ul className="mt-2 space-y-2">
+              {weightConflicts.map((c, idx) => {
+                const hasEditableMatch =
+                  findConflictingSuggestedPreference(editedPreferences, c) !== undefined;
+                return (
+                  <li key={`${c.pool}-${c.direction}-${idx}`} className="space-y-1.5">
+                    <p>{formatWeightConflictMessage(c)}</p>
+                    {hasEditableMatch && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={disabled}
+                        onClick={() => applyMaxAllowedMultiplier(c)}
+                      >
+                        Use max allowed multiplier ({formatDecimalValue(c.maxAllowedMultiplier)})
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </AlertBanner>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Header & Stepper */}
+      <div className="space-y-3 rounded-xl border border-border-subtle bg-surface-card p-4 shadow-xs sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-semibold text-ink-primary">
+              {SCOPE_TITLES[activeInterview.scope]}
+            </h3>
+            <Badge variant="accent" className="tabular-nums">
+              {isReview ? "Review" : `Question ${questionIndex + 1} of ${questions.length - 1}`}
+            </Badge>
+          </div>
+          <span className="tabular-nums text-xs font-medium text-ink-muted">
+            {progressPercent}%
+          </span>
+        </div>
+
+        <div
+          role="progressbar"
+          aria-valuenow={progressPercent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label="Interview progress"
+          className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle"
+        >
+          <div
+            className={[
+              "h-full rounded-full bg-accent transition-all duration-300",
+              progressPercent >= 100
+                ? "w-full"
+                : progressPercent >= 90
+                  ? "w-11/12"
+                  : progressPercent >= 80
+                    ? "w-4/5"
+                    : progressPercent >= 70
+                      ? "w-3/4"
+                      : progressPercent >= 60
+                        ? "w-3/5"
+                        : progressPercent >= 50
+                          ? "w-1/2"
+                          : progressPercent >= 40
+                            ? "w-2/5"
+                            : progressPercent >= 30
+                              ? "w-1/3"
+                              : progressPercent >= 20
+                                ? "w-1/5"
+                                : progressPercent >= 10
+                                  ? "w-1/12"
+                                  : "w-1",
+            ].join(" ")}
+          />
+        </div>
+
+        <nav aria-label="Interview sections" className="flex flex-wrap gap-1.5">
+          {steps.map((step, idx) => {
+            const active = idx === currentSectionIndex;
+            const completed = idx < currentSectionIndex;
+            return (
+              <button
+                key={step}
+                type="button"
+                disabled={disabled}
+                onClick={() => jumpToSection(step)}
+                className={[
+                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                  active
+                    ? "border-accent-border bg-accent-soft text-accent-ink"
+                    : completed
+                      ? "border-positive-border bg-positive-soft text-positive-ink"
+                      : "border-border-subtle bg-surface-subtle text-ink-muted hover:text-ink-primary",
+                ].join(" ")}
+              >
+                {completed && <Check className="h-3 w-3" aria-hidden="true" />}
+                <span>{STEP_SHORT_LABELS[step]}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Single Focused Question Card (or wide Review Diff Card) */}
+      <section
+        aria-labelledby="active-interview-question-heading"
+        className={[
+          "rounded-xl border border-border-subtle bg-surface-card p-5 shadow-xs sm:p-7",
+          isReview ? "w-full" : "mx-auto w-full max-w-3xl",
+        ].join(" ")}
+      >
+        <div className="mb-5 space-y-1">
+          {currentQuestion.subtitle && !isReview && (
+            <p className="text-xs font-semibold uppercase tracking-wider text-accent-ink">
+              {currentQuestion.subtitle}
             </p>
           )}
-
-          {weightConflicts.length > 0 && (
-            <div className="conflict-alert-box" role="alert">
-              <h5>Pool weight rule conflict (409)</h5>
-              <ul className="conflict-list">
-                {weightConflicts.map((c, idx) => {
-                  const hasEditableMatch =
-                    findConflictingSuggestedPreference(editedPreferences, c) !== undefined;
-                  return (
-                    <li key={`${c.pool}-${c.direction}-${idx}`}>
-                      <p>{formatWeightConflictMessage(c)}</p>
-                      {hasEditableMatch && (
-                        <button
-                          type="button"
-                          className="secondary-button small-button"
-                          disabled={disabled}
-                          onClick={() => applyMaxAllowedMultiplier(c)}
-                        >
-                          Use max allowed multiplier ({formatDecimalValue(c.maxAllowedMultiplier)})
-                        </button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
+          <h4
+            id="active-interview-question-heading"
+            className="text-lg font-semibold leading-snug text-ink-primary"
+          >
+            {currentQuestion.title}
+          </h4>
+          {isReview && currentQuestion.subtitle && (
+            <p className="text-xs text-ink-secondary">{currentQuestion.subtitle}</p>
           )}
         </div>
+
+        {renderQuestionBody()}
+      </section>
+
+      {statusMessage !== "" && (
+        <AlertBanner variant={statusError ? "error" : "success"}>{statusMessage}</AlertBanner>
       )}
 
-      <div className="interview-footer-nav">
-        <div className="button-row">
-          {stepIndex > 0 && (
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={disabled}
-              onClick={() => goToStep(steps[stepIndex - 1])}
-            >
-              Back
-            </button>
-          )}
+      {/* Sticky Bottom Navigation Bar */}
+      <div className="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-strong bg-surface-card/95 px-4 py-3 shadow-md backdrop-blur">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={disabled || questionIndex === 0}
+            onClick={() => goToQuestionIndex(questionIndex - 1)}
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            Previous
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            loading={savingDraft}
+            disabled={busy || confirming}
+            onClick={() => void handleSaveLater()}
+          >
+            <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
+            Save &amp; continue later
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            onClick={() => void handleDiscard()}
+            className="text-danger-ink hover:bg-danger-soft"
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            {hasServerDraft ? "Discard draft" : "Discard"}
+          </Button>
+        </div>
 
-          {stepIndex < steps.length - 1 ? (
-            <button
-              type="button"
-              className="primary-button"
+        <div>
+          {!isReview ? (
+            <Button
+              variant="primary"
               disabled={disabled}
-              onClick={() => goToStep(steps[stepIndex + 1])}
+              onClick={() => goToQuestionIndex(questionIndex + 1)}
             >
-              {steps[stepIndex + 1] === "review" ? "Review suggestions" : "Next"}
-            </button>
+              {questions[questionIndex + 1]?.section === "review"
+                ? "Review suggestions"
+                : "Next"}
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Button>
           ) : (
-            <button
-              type="button"
-              className="primary-button"
+            <Button
+              variant="primary"
+              loading={confirming}
               disabled={
                 disabled ||
                 (selectedSettingFields.size === 0 && selectedPreferenceKeys.size === 0)
               }
               onClick={() => void handleConfirmAndSave()}
             >
+              <Check className="h-4 w-4" aria-hidden="true" />
               {confirming ? "Confirming…" : "Confirm & save"}
-            </button>
+            </Button>
           )}
         </div>
-
-        {statusMessage !== "" && (
-          <p
-            role={statusError ? "alert" : "status"}
-            aria-live="polite"
-            className={statusError ? "status-message status-error" : "status-message"}
-          >
-            {statusMessage}
-          </p>
-        )}
       </div>
-    </section>
+    </div>
   );
 }

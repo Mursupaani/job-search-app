@@ -88,10 +88,108 @@ export function formatPostingPreview(originalText: string, maxLength = 80): stri
   return "Untitled posting";
 }
 
+/** Returns a short single-line excerpt starting from the second non-empty line (or remainder). */
+export function formatPostingSnippet(originalText: string, maxLength = 120): string {
+  const nonEmptyLines = originalText
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/\s+/g, " "))
+    .filter((line) => line.length > 0);
+  if (nonEmptyLines.length <= 1) {
+    return "";
+  }
+  const combined = nonEmptyLines.slice(1).join(" · ");
+  return combined.length > maxLength ? `${combined.slice(0, maxLength)}…` : combined;
+}
+
 /** Formats an ISO timestamp for readable display in the postings list and detail header. */
 export function formatPostingTimestamp(createdAt: string): string {
   const parsed = Date.parse(createdAt);
   return Number.isNaN(parsed) ? createdAt : new Date(parsed).toLocaleString();
+}
+
+const shortMonths = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+/** Formats an ISO timestamp into a compact relative or short calendar date label. */
+export function formatRelativePostingDate(createdAt: string, nowMs: number = Date.now()): string {
+  const parsedMs = Date.parse(createdAt);
+  if (Number.isNaN(parsedMs)) {
+    return createdAt;
+  }
+
+  const diffMs = nowMs - parsedMs;
+  if (diffMs >= 0 && diffMs < 60_000) {
+    return "Just now";
+  }
+  if (diffMs >= 60_000 && diffMs < 3_600_000) {
+    return `${Math.floor(diffMs / 60_000)}m ago`;
+  }
+  if (diffMs >= 3_600_000 && diffMs < 86_400_000) {
+    return `${Math.floor(diffMs / 3_600_000)}h ago`;
+  }
+
+  const date = new Date(parsedMs);
+  const nowDate = new Date(nowMs);
+  if (diffMs >= 86_400_000 && diffMs < 172_800_000) {
+    return "Yesterday";
+  }
+
+  const month = shortMonths[date.getMonth()];
+  const day = date.getDate();
+  if (date.getFullYear() === nowDate.getFullYear()) {
+    return `${month} ${day}`;
+  }
+  return `${month} ${day}, ${date.getFullYear()}`;
+}
+
+/** Extracts a clean hostname without a leading "www." from a safe http/https URL. */
+export function formatSourceHostname(rawUrl: string | null | undefined): string | null {
+  const safe = parseSafeSourceUrl(rawUrl);
+  if (safe === null) {
+    return null;
+  }
+  try {
+    return new URL(safe).hostname.replace(/^www\./i, "");
+  } catch {
+    return null;
+  }
+}
+
+/** Filters saved postings client-side by case-insensitive substring match against text or URL. */
+export function filterPostings(
+  postings: readonly SavedPosting[],
+  query: string,
+): SavedPosting[] {
+  const needle = query.trim().toLowerCase();
+  if (needle === "") {
+    return [...postings];
+  }
+  return postings.filter(
+    (posting) =>
+      posting.originalText.toLowerCase().includes(needle) ||
+      (posting.sourceUrl !== null && posting.sourceUrl.toLowerCase().includes(needle)),
+  );
+}
+
+/** Counts words and characters in a posting draft. */
+export function countPostingStats(text: string): { words: number; chars: number } {
+  const trimmed = text.trim();
+  return {
+    words: trimmed === "" ? 0 : trimmed.split(/\s+/).length,
+    chars: text.length,
+  };
 }
 
 /** Runtime type guard for SavedPosting payloads returned by the postings API. */

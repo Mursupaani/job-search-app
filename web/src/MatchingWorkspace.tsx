@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { KeyboardEvent } from "react";
+import { Loader2, Play, Trash2, X } from "lucide-react";
+import { AlertBanner } from "./components/ui/AlertBanner.tsx";
+import { Badge } from "./components/ui/Badge.tsx";
+import { Button } from "./components/ui/Button.tsx";
+import { Tabs, type TabItem } from "./components/ui/Tabs.tsx";
+import type { MatchingTab } from "./hash-nav.ts";
 import {
   MatchingInterviewSection,
   type ActiveInterviewState,
@@ -11,6 +16,7 @@ import {
   createDefaultMatchingSettings,
   createInitialInterviewAnswers,
   fromInterviewDraftPayload,
+  getInterviewQuestions,
   getStepsForScope,
   toInterviewDraftBody,
   type InterviewDraftPayload,
@@ -25,23 +31,22 @@ import {
 } from "./matching-api.ts";
 
 interface MatchingWorkspaceProps {
+  activeTab: MatchingTab;
   busy: boolean;
+  onSelectTab: (tab: MatchingTab) => void;
   onSessionExpired: () => void;
 }
 
-type MatchingTab = "interview" | "settings";
-
-const TAB_ORDER: readonly MatchingTab[] = ["interview", "settings"];
-
 export function MatchingWorkspace({
+  activeTab,
   busy,
+  onSelectTab,
   onSessionExpired,
 }: MatchingWorkspaceProps) {
   const [settings, setSettings] = useState<MatchingSettings>(createDefaultMatchingSettings);
   const [preferences, setPreferences] = useState<PreferenceRecord[]>([]);
   const [interviewDraft, setInterviewDraft] = useState<InterviewDraftPayload | null>(null);
   const [activeInterview, setActiveInterview] = useState<ActiveInterviewState | null>(null);
-  const [activeTab, setActiveTab] = useState<MatchingTab>("interview");
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -51,8 +56,6 @@ export function MatchingWorkspace({
 
   const mountedRef = useRef(true);
   const requestIdRef = useRef(0);
-  const interviewTabRef = useRef<HTMLButtonElement | null>(null);
-  const settingsTabRef = useRef<HTMLButtonElement | null>(null);
 
   const loadBundle = useCallback(
     async (isCancelled: () => boolean) => {
@@ -73,9 +76,6 @@ export function MatchingWorkspace({
         setSettings(result.bundle.settings);
         setPreferences(result.bundle.preferences);
         setInterviewDraft(result.bundle.interviewDraft);
-        if (result.bundle.settings.setupCompletedAt && !result.bundle.interviewDraft) {
-          setActiveTab("settings");
-        }
       } catch {
         if (isCancelled() || !mountedRef.current || requestIdRef.current !== requestId) {
           return;
@@ -113,40 +113,42 @@ export function MatchingWorkspace({
     return { interests, practical };
   }, [preferences]);
 
-  function focusTab(tab: MatchingTab) {
-    setActiveTab(tab);
-    if (tab === "interview") {
-      interviewTabRef.current?.focus();
-    } else {
-      settingsTabRef.current?.focus();
-    }
-  }
+  const savedDraftLabel = useMemo(() => {
+    if (!interviewDraft) return null;
+    const restored = fromInterviewDraftPayload(interviewDraft);
+    const questions = getInterviewQuestions(restored.scope, restored.answers);
+    const index = questions.findIndex((q) => q.id === restored.currentQuestionId);
+    const title = index >= 0 ? questions[index].title : String(restored.currentStep).replace("_", " ");
+    return {
+      scope: restored.scope.replace("_", " "),
+      position: index >= 0 ? `Question ${index + 1} of ${questions.length}` : restored.currentStep,
+      title,
+      updatedAt: new Date(interviewDraft.updatedAt).toLocaleString(),
+    };
+  }, [interviewDraft]);
 
-  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, current: MatchingTab) {
-    const idx = TAB_ORDER.indexOf(current);
-    if (event.key === "ArrowRight") {
-      event.preventDefault();
-      focusTab(TAB_ORDER[(idx + 1) % TAB_ORDER.length]);
-    } else if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      focusTab(TAB_ORDER[(idx - 1 + TAB_ORDER.length) % TAB_ORDER.length]);
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      focusTab(TAB_ORDER[0]);
-    } else if (event.key === "End") {
-      event.preventDefault();
-      focusTab(TAB_ORDER[TAB_ORDER.length - 1]);
-    }
-  }
+  const tabs: readonly TabItem<MatchingTab>[] = [
+    {
+      id: "interview",
+      label: "Guided interview",
+      attention: Boolean(interviewDraft && !activeInterview),
+      attentionLabel: "Saved interview draft available",
+    },
+    { id: "preferences", label: "Preferences", count: preferences.length },
+    { id: "settings", label: "Scoring settings" },
+  ];
 
   function handleStartInterview(scope: InterviewScope) {
     const steps = getStepsForScope(scope);
+    const answers = createInitialInterviewAnswers(scope);
+    const questions = getInterviewQuestions(scope, answers);
     setActiveInterview({
       scope,
       currentStep: steps[0],
-      answers: createInitialInterviewAnswers(scope),
+      currentQuestionId: questions[0].id,
+      answers,
     });
-    setActiveTab("interview");
+    onSelectTab("interview");
     setBannerStatus("");
     setBannerError(false);
   }
@@ -155,13 +157,18 @@ export function MatchingWorkspace({
     if (!interviewDraft) return;
     const restored = fromInterviewDraftPayload(interviewDraft);
     setActiveInterview(restored);
-    setActiveTab("interview");
+    onSelectTab("interview");
     setBannerStatus("");
     setBannerError(false);
   }
 
   async function handleSaveDraft(state: ActiveInterviewState) {
-    const body = toInterviewDraftBody(state.scope, state.currentStep, state.answers);
+    const body = toInterviewDraftBody(
+      state.scope,
+      state.currentStep,
+      state.answers,
+      state.currentQuestionId,
+    );
     const result = await saveInterviewDraft(body);
     if (result.status === "unauthenticated") {
       onSessionExpired();
@@ -207,143 +214,131 @@ export function MatchingWorkspace({
     setActiveInterview(null);
     setBannerError(false);
     setBannerStatus("Setup interview changes applied and saved.");
-    setActiveTab("settings");
+    onSelectTab("settings");
   }
 
   return (
-    <section className="workspace" aria-labelledby="matching-workspace-heading">
-      <div className="workspace-header">
-        <div>
-          <h2 id="matching-workspace-heading">Matching</h2>
-          <p className="section-subtitle">
-            Complete the guided setup interview or tune your scoring minimums, weights, and custom preferences.
+    <section className="space-y-5" aria-labelledby="matching-workspace-heading">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h2
+            id="matching-workspace-heading"
+            className="text-xl font-semibold tracking-tight text-ink-primary"
+          >
+            Matching
+          </h2>
+          <p className="mt-1 text-sm text-ink-secondary">
+            Step through the guided interview or tune your preferences and scoring rules.
           </p>
         </div>
+
         {!loading && loadError === "" && (
-          <div className="matching-summary-badges">
-            <span
-              className={
-                settings.setupCompletedAt ? "badge badge-confirmed" : "badge badge-unconfirmed"
-              }
-            >
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={settings.setupCompletedAt ? "positive" : "warning"}>
               {settings.setupCompletedAt ? "Setup completed" : "Setup not completed"}
-            </span>
-            <p className="profile-summary-counts">
-              {counts.interests} interests · {counts.practical} practical preferences
-            </p>
+            </Badge>
+            <Badge variant="neutral" className="tabular-nums">
+              {counts.interests} interests · {counts.practical} practical
+            </Badge>
           </div>
         )}
       </div>
 
       {loading && (
-        <p role="status" aria-live="polite" className="status-message">
-          Loading matching settings…
-        </p>
-      )}
-
-      {loadError !== "" && (
-        <div className="load-error-box">
-          <p role="status" aria-live="polite" className="status-message status-error">
-            {loadError}
-          </p>
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => void loadBundle(() => false)}
-          >
-            Try again
-          </button>
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center gap-2.5 py-8 text-sm text-ink-secondary"
+        >
+          <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
+          <span>Loading matching settings…</span>
         </div>
       )}
 
+      {loadError !== "" && (
+        <AlertBanner
+          variant="error"
+          actions={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void loadBundle(() => false)}
+            >
+              Try again
+            </Button>
+          }
+        >
+          {loadError}
+        </AlertBanner>
+      )}
+
       {!loading && loadError === "" && (
-        <div className="profile-sections">
-          {interviewDraft && !activeInterview && (
-            <div className="draft-resume-banner" role="region" aria-label="Saved interview draft">
-              <div>
-                <strong>Saved interview draft available</strong>
-                <p className="field-hint">
-                  Scope: {interviewDraft.draft.scope.replace("_", " ")} · Step:{" "}
-                  {String(interviewDraft.draft.currentStep).replace("_", " ")} · Last saved{" "}
-                  {new Date(interviewDraft.updatedAt).toLocaleString()}
-                </p>
-              </div>
-              <div className="button-row">
-                <button
-                  type="button"
-                  className="primary-button small-button"
-                  disabled={busy || discardingDraft}
-                  onClick={handleResumeDraft}
-                >
-                  Resume draft
-                </button>
-                <button
-                  type="button"
-                  className="secondary-button small-button danger-button"
-                  disabled={busy || discardingDraft}
-                  onClick={() => void handleDiscardDraft().catch(() => {})}
-                >
-                  {discardingDraft ? "Discarding…" : "Discard draft"}
-                </button>
-              </div>
-            </div>
+        <div className="space-y-5">
+          {interviewDraft && !activeInterview && savedDraftLabel && (
+            <AlertBanner
+              variant="info"
+              title="Saved interview draft ready to resume"
+              actions={
+                <>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={busy || discardingDraft}
+                    onClick={handleResumeDraft}
+                  >
+                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                    Resume draft
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    loading={discardingDraft}
+                    disabled={busy}
+                    onClick={() => void handleDiscardDraft().catch(() => {})}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Discard
+                  </Button>
+                </>
+              }
+            >
+              <span className="capitalize">{savedDraftLabel.scope}</span> ·{" "}
+              {savedDraftLabel.position} ({savedDraftLabel.title}) · Saved{" "}
+              {savedDraftLabel.updatedAt}
+            </AlertBanner>
           )}
 
           {bannerStatus !== "" && (
-            <p
-              role={bannerError ? "alert" : "status"}
-              aria-live="polite"
-              className={bannerError ? "status-message status-error" : "status-message"}
+            <AlertBanner
+              variant={bannerError ? "error" : "success"}
+              actions={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Dismiss message"
+                  onClick={() => setBannerStatus("")}
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              }
             >
               {bannerStatus}
-            </p>
+            </AlertBanner>
           )}
 
-          <div className="matching-tablist" role="tablist" aria-label="Matching sections">
-            <button
-              ref={interviewTabRef}
-              id="matching-tab-interview"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "interview"}
-              aria-controls="matching-panel-interview"
-              tabIndex={activeTab === "interview" ? 0 : -1}
-              className={
-                activeTab === "interview"
-                  ? "nav-button nav-button-active"
-                  : "nav-button"
-              }
-              onClick={() => setActiveTab("interview")}
-              onKeyDown={(event) => handleTabKeyDown(event, "interview")}
-            >
-              Guided interview
-            </button>
-            <button
-              ref={settingsTabRef}
-              id="matching-tab-settings"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "settings"}
-              aria-controls="matching-panel-settings"
-              tabIndex={activeTab === "settings" ? 0 : -1}
-              className={
-                activeTab === "settings"
-                  ? "nav-button nav-button-active"
-                  : "nav-button"
-              }
-              onClick={() => setActiveTab("settings")}
-              onKeyDown={(event) => handleTabKeyDown(event, "settings")}
-            >
-              Settings &amp; preferences ({preferences.length})
-            </button>
-          </div>
+          <Tabs
+            tabs={tabs}
+            activeTab={activeTab}
+            ariaLabel="Matching sections"
+            idPrefix="matching"
+            onSelect={onSelectTab}
+          />
 
           <div
-            id="matching-panel-interview"
+            id={`matching-panel-${activeTab}`}
             role="tabpanel"
-            aria-labelledby="matching-tab-interview"
+            aria-labelledby={`matching-tab-${activeTab}`}
             tabIndex={0}
-            hidden={activeTab !== "interview"}
           >
             {activeTab === "interview" && (
               <MatchingInterviewSection
@@ -360,40 +355,33 @@ export function MatchingWorkspace({
                 onSessionExpired={onSessionExpired}
               />
             )}
-          </div>
 
-          <div
-            id="matching-panel-settings"
-            role="tabpanel"
-            aria-labelledby="matching-tab-settings"
-            tabIndex={0}
-            hidden={activeTab !== "settings"}
-          >
+            {activeTab === "preferences" && (
+              <MatchingPreferencesSection
+                preferences={preferences}
+                busy={busy}
+                onPreferenceCreated={(created) =>
+                  setPreferences((current) => [...current, created])
+                }
+                onPreferenceUpdated={(updated) =>
+                  setPreferences((current) =>
+                    current.map((p) => (p.id === updated.id ? updated : p)),
+                  )
+                }
+                onPreferenceDeleted={(id) =>
+                  setPreferences((current) => current.filter((p) => p.id !== id))
+                }
+                onSessionExpired={onSessionExpired}
+              />
+            )}
+
             {activeTab === "settings" && (
-              <div className="profile-sections">
-                <MatchingSettingsSection
-                  settings={settings}
-                  busy={busy}
-                  onSettingsSaved={setSettings}
-                  onSessionExpired={onSessionExpired}
-                />
-                <MatchingPreferencesSection
-                  preferences={preferences}
-                  busy={busy}
-                  onPreferenceCreated={(created) =>
-                    setPreferences((current) => [...current, created])
-                  }
-                  onPreferenceUpdated={(updated) =>
-                    setPreferences((current) =>
-                      current.map((p) => (p.id === updated.id ? updated : p)),
-                    )
-                  }
-                  onPreferenceDeleted={(id) =>
-                    setPreferences((current) => current.filter((p) => p.id !== id))
-                  }
-                  onSessionExpired={onSessionExpired}
-                />
-              </div>
+              <MatchingSettingsSection
+                settings={settings}
+                busy={busy}
+                onSettingsSaved={setSettings}
+                onSessionExpired={onSessionExpired}
+              />
             )}
           </div>
         </div>

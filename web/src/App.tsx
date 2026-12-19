@@ -2,23 +2,85 @@ import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { checkSession, signIn, signOut } from "./api.ts";
 import { CareerProfileWorkspace } from "./CareerProfileWorkspace.tsx";
+import { AppShell } from "./components/AppShell.tsx";
+import { AuthScreen } from "./components/AuthScreen.tsx";
+import {
+  formatAppHash,
+  parseAppHash,
+  type AppRoute,
+  type MatchingTab,
+  type ProfileTab,
+  type WorkspaceSection,
+} from "./hash-nav.ts";
 import { MatchingWorkspace } from "./MatchingWorkspace.tsx";
 import { PostingsWorkspace } from "./PostingsWorkspace.tsx";
+import {
+  applyThemeClass,
+  getSystemTheme,
+  readStoredTheme,
+  resolveTheme,
+  storeTheme,
+  subscribeSystemTheme,
+  type ResolvedTheme,
+  type ThemeMode,
+} from "./theme.ts";
 
 type ViewState = "loading" | "signed-out" | "signed-in" | "error";
-type WorkspaceSection = "postings" | "profile" | "matching";
 
 export function App() {
   const [view, setView] = useState<ViewState>("loading");
-  const [activeSection, setActiveSection] = useState<WorkspaceSection>("postings");
+  const [route, setRoute] = useState<AppRoute>(() =>
+    typeof window === "undefined" ? { section: "postings" } : parseAppHash(window.location.hash),
+  );
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() =>
+    typeof window === "undefined" ? "system" : readStoredTheme(),
+  );
+  const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme());
+
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [statusMessage, setStatusMessage] = useState("");
+  const [statusError, setStatusError] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const resolvedTheme = resolveTheme(themeMode, systemTheme);
+
+  useEffect(() => {
+    applyThemeClass(resolvedTheme);
+  }, [resolvedTheme]);
+
+  useEffect(() => subscribeSystemTheme(setSystemTheme), []);
+
+  useEffect(() => {
+    function handleHashChange() {
+      setRoute(parseAppHash(window.location.hash));
+    }
+    window.addEventListener("hashchange", handleHashChange);
+    return () => {
+      window.removeEventListener("hashchange", handleHashChange);
+    };
+  }, []);
+
+  const navigate = useCallback((nextRoute: AppRoute) => {
+    setRoute(nextRoute);
+    if (typeof window !== "undefined") {
+      const nextHash = formatAppHash(nextRoute);
+      if (window.location.hash !== nextHash) {
+        window.history.replaceState(null, "", nextHash);
+      }
+    }
+  }, []);
+
+  const handleToggleTheme = useCallback(() => {
+    const next: ThemeMode = resolvedTheme === "dark" ? "light" : "dark";
+    setThemeMode(next);
+    storeTheme(next);
+  }, [resolvedTheme]);
 
   const loadSession = useCallback(async (isCancelled: () => boolean) => {
     setView("loading");
     setStatusMessage("");
+    setStatusError(false);
     try {
       const session = await checkSession();
       if (isCancelled()) return;
@@ -26,6 +88,7 @@ export function App() {
     } catch {
       if (isCancelled()) return;
       setView("error");
+      setStatusError(true);
       setStatusMessage("Could not check your session.");
     }
   }, []);
@@ -43,20 +106,25 @@ export function App() {
     const submittedPassword = password;
     setPassword("");
     setBusy(true);
-    setStatusMessage("Signing in…");
+    setStatusError(false);
+    setStatusMessage("");
 
     try {
       const result = await signIn(identifier, submittedPassword);
       if (result === "signed-in") {
         setIdentifier("");
         setStatusMessage("");
+        setStatusError(false);
         setView("signed-in");
       } else if (result === "busy") {
+        setStatusError(true);
         setStatusMessage("Sign-in is temporarily busy. Try again shortly.");
       } else {
+        setStatusError(true);
         setStatusMessage("Username, email, or password is incorrect.");
       }
     } catch {
+      setStatusError(true);
       setStatusMessage("Could not sign in.");
     } finally {
       setBusy(false);
@@ -65,13 +133,16 @@ export function App() {
 
   async function handleSignOut() {
     setBusy(true);
+    setStatusError(false);
     setStatusMessage("Signing out…");
     try {
       await signOut();
-      setActiveSection("postings");
+      navigate({ section: "postings" });
       setView("signed-out");
+      setStatusError(false);
       setStatusMessage("Signed out.");
     } catch {
+      setStatusError(true);
       setStatusMessage("Could not sign out.");
     } finally {
       setBusy(false);
@@ -79,146 +150,94 @@ export function App() {
   }
 
   const handleSessionExpired = useCallback(() => {
-    setActiveSection("postings");
+    navigate({ section: "postings" });
     setView("signed-out");
+    setStatusError(false);
     setStatusMessage("Your session ended. Sign in again.");
-  }, []);
+  }, [navigate]);
+
+  const handleSelectSection = useCallback(
+    (section: WorkspaceSection) => {
+      if (section === "postings") {
+        navigate({ section: "postings" });
+      } else if (section === "profile") {
+        navigate({
+          section: "profile",
+          tab: route.section === "profile" ? route.tab : "details",
+        });
+      } else {
+        navigate({
+          section: "matching",
+          tab: route.section === "matching" ? route.tab : "interview",
+        });
+      }
+    },
+    [navigate, route],
+  );
+
+  const handleSelectProfileTab = useCallback(
+    (tab: ProfileTab) => {
+      navigate({ section: "profile", tab });
+    },
+    [navigate],
+  );
+
+  const handleSelectMatchingTab = useCallback(
+    (tab: MatchingTab) => {
+      navigate({ section: "matching", tab });
+    },
+    [navigate],
+  );
+
+  if (view !== "signed-in") {
+    return (
+      <AuthScreen
+        mode={view}
+        identifier={identifier}
+        password={password}
+        busy={busy}
+        statusMessage={statusMessage}
+        statusError={statusError}
+        resolvedTheme={resolvedTheme}
+        onChangeIdentifier={setIdentifier}
+        onChangePassword={setPassword}
+        onSubmitSignIn={(event) => void handleSignIn(event)}
+        onRetrySession={() => void loadSession(() => false)}
+        onToggleTheme={handleToggleTheme}
+      />
+    );
+  }
 
   return (
-    <main className={view === "signed-in" ? "app-shell app-shell-wide" : "app-shell"}>
-      <h1>Job Search</h1>
-
-      {view === "loading" && (
-        <p role="status" className="status-message">
-          Checking session…
-        </p>
+    <AppShell
+      activeSection={route.section}
+      resolvedTheme={resolvedTheme}
+      busy={busy}
+      statusMessage={statusMessage}
+      statusError={statusError}
+      onSelectSection={handleSelectSection}
+      onToggleTheme={handleToggleTheme}
+      onSignOut={() => void handleSignOut()}
+    >
+      {route.section === "postings" && (
+        <PostingsWorkspace busy={busy} onSessionExpired={handleSessionExpired} />
       )}
-
-      {view === "error" && (
-        <section aria-live="polite">
-          <p role="status" className="status-message">
-            {statusMessage}
-          </p>
-          <button
-            type="button"
-            className="primary-button"
-            onClick={() => void loadSession(() => false)}
-          >
-            Try again
-          </button>
-        </section>
+      {route.section === "profile" && (
+        <CareerProfileWorkspace
+          activeTab={route.tab}
+          busy={busy}
+          onSelectTab={handleSelectProfileTab}
+          onSessionExpired={handleSessionExpired}
+        />
       )}
-
-      {view === "signed-out" && (
-        <form className="auth-form" onSubmit={(event) => void handleSignIn(event)}>
-          <div className="field">
-            <label htmlFor="identifier">Username or email</label>
-            <input
-              id="identifier"
-              name="identifier"
-              autoComplete="username"
-              value={identifier}
-              onChange={(event) => setIdentifier(event.target.value)}
-              required
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="password">Password</label>
-            <input
-              id="password"
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              required
-            />
-          </div>
-          <button type="submit" className="primary-button" disabled={busy}>
-            Sign in
-          </button>
-          <p role="status" className="status-message">
-            {statusMessage}
-          </p>
-        </form>
+      {route.section === "matching" && (
+        <MatchingWorkspace
+          activeTab={route.tab}
+          busy={busy}
+          onSelectTab={handleSelectMatchingTab}
+          onSessionExpired={handleSessionExpired}
+        />
       )}
-
-      {view === "signed-in" && (
-        <div className="signed-in-shell">
-          <header className="shell-header">
-            <nav className="workspace-nav" aria-label="Workspace">
-              <button
-                type="button"
-                className={
-                  activeSection === "postings"
-                    ? "nav-button nav-button-active"
-                    : "nav-button"
-                }
-                aria-current={activeSection === "postings" ? "page" : undefined}
-                onClick={() => setActiveSection("postings")}
-              >
-                Saved postings
-              </button>
-              <button
-                type="button"
-                className={
-                  activeSection === "profile"
-                    ? "nav-button nav-button-active"
-                    : "nav-button"
-                }
-                aria-current={activeSection === "profile" ? "page" : undefined}
-                onClick={() => setActiveSection("profile")}
-              >
-                Career profile
-              </button>
-              <button
-                type="button"
-                className={
-                  activeSection === "matching"
-                    ? "nav-button nav-button-active"
-                    : "nav-button"
-                }
-                aria-current={activeSection === "matching" ? "page" : undefined}
-                onClick={() => setActiveSection("matching")}
-              >
-                Matching
-              </button>
-            </nav>
-            <div className="shell-header-actions">
-              <p role="status" aria-live="polite" className="status-message shell-status">
-                {statusMessage}
-              </p>
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={busy}
-                onClick={() => void handleSignOut()}
-              >
-                Sign out
-              </button>
-            </div>
-          </header>
-
-          {activeSection === "postings" && (
-            <PostingsWorkspace
-              busy={busy}
-              onSessionExpired={handleSessionExpired}
-            />
-          )}
-          {activeSection === "profile" && (
-            <CareerProfileWorkspace
-              busy={busy}
-              onSessionExpired={handleSessionExpired}
-            />
-          )}
-          {activeSection === "matching" && (
-            <MatchingWorkspace
-              busy={busy}
-              onSessionExpired={handleSessionExpired}
-            />
-          )}
-        </div>
-      )}
-    </main>
+    </AppShell>
   );
 }

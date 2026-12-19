@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createPosting, getPosting, listPostings, signIn } from "../src/api.ts";
 import {
+  countPostingStats,
+  filterPostings,
   formatPostingPreview,
+  formatPostingSnippet,
+  formatRelativePostingDate,
+  formatSourceHostname,
   isSavedPosting,
   parseSafeSourceUrl,
   validatePostingDraft,
@@ -332,4 +337,47 @@ test("getPosting fetches one posting by ID and handles 404, 401, and malformed p
       ),
     /Unexpected get posting response/,
   );
+});
+
+test("postings UI helpers format snippets, hostnames, relative dates, counts, and search filters", () => {
+  assert.equal(formatPostingSnippet("Single line only"), "");
+  assert.equal(
+    formatPostingSnippet("Senior Backend Engineer\n\nHelsinki · Hybrid\nBuild TypeScript APIs"),
+    "Helsinki · Hybrid · Build TypeScript APIs",
+  );
+  assert.equal(formatPostingSnippet("Title\n" + "a".repeat(20), 10), "aaaaaaaaaa…");
+
+  assert.equal(formatSourceHostname("https://www.jobs.example.test/roles/1"), "jobs.example.test");
+  assert.equal(formatSourceHostname("javascript:alert(1)"), null);
+  assert.equal(formatSourceHostname(null), null);
+
+  const nowMs = Date.parse("2026-12-19T12:00:00.000Z");
+  assert.equal(formatRelativePostingDate("2026-12-19T11:59:30.000Z", nowMs), "Just now");
+  assert.equal(formatRelativePostingDate("2026-12-19T11:45:00.000Z", nowMs), "15m ago");
+  assert.equal(formatRelativePostingDate("2026-12-19T09:00:00.000Z", nowMs), "3h ago");
+  assert.equal(formatRelativePostingDate("2026-12-18T11:00:00.000Z", nowMs), "Yesterday");
+  assert.equal(formatRelativePostingDate("2026-11-05T10:00:00.000Z", nowMs), "Nov 5");
+  assert.equal(formatRelativePostingDate("2025-11-05T10:00:00.000Z", nowMs), "Nov 5, 2025");
+
+  assert.deepEqual(countPostingStats("   "), { words: 0, chars: 3 });
+  assert.deepEqual(countPostingStats("Hello   world\nfrom CI"), { words: 4, chars: 21 });
+
+  const sample = [
+    {
+      id: 1,
+      originalText: "Frontend Engineer\nReact and Tailwind",
+      sourceUrl: "https://jobs.example.test/fe",
+      createdAt: "2026-12-19T10:00:00.000Z",
+    },
+    {
+      id: 2,
+      originalText: "Backend Engineer\nNode and PostgreSQL",
+      sourceUrl: "https://careers.other.test/be",
+      createdAt: "2026-12-19T09:00:00.000Z",
+    },
+  ];
+  assert.deepEqual(filterPostings(sample, "").map((p) => p.id), [1, 2]);
+  assert.deepEqual(filterPostings(sample, "tailwind").map((p) => p.id), [1]);
+  assert.deepEqual(filterPostings(sample, "other.test").map((p) => p.id), [2]);
+  assert.deepEqual(filterPostings(sample, "rust"), []);
 });

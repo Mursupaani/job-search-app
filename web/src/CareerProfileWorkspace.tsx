@@ -1,4 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Loader2 } from "lucide-react";
+import { AlertBanner } from "./components/ui/AlertBanner.tsx";
+import { Badge } from "./components/ui/Badge.tsx";
+import { Button } from "./components/ui/Button.tsx";
+import { Tabs, type TabItem } from "./components/ui/Tabs.tsx";
+import type { ProfileTab } from "./hash-nav.ts";
 import { ProfileDetailsSection } from "./ProfileDetailsSection.tsx";
 import { ProfileFactsSection } from "./ProfileFactsSection.tsx";
 import { ProfileLinksSection } from "./ProfileLinksSection.tsx";
@@ -17,12 +23,16 @@ import {
 import { getProfileBundle } from "./profile-api.ts";
 
 interface CareerProfileWorkspaceProps {
+  activeTab: ProfileTab;
   busy: boolean;
+  onSelectTab: (tab: ProfileTab) => void;
   onSessionExpired: () => void;
 }
 
 export function CareerProfileWorkspace({
+  activeTab,
   busy,
+  onSelectTab,
   onSessionExpired,
 }: CareerProfileWorkspaceProps) {
   const [profile, setProfile] = useState<CareerProfile>(createDefaultProfile);
@@ -84,6 +94,30 @@ export function CareerProfileWorkspace({
     () => facts.filter((fact) => fact.confirmed).length,
     [facts],
   );
+  const unconfirmedFactCount = facts.length - confirmedFactCount;
+  const unconfirmedSkillCount = useMemo(
+    () => skills.filter((skill) => !skill.confirmed).length,
+    [skills],
+  );
+
+  const tabs: readonly TabItem<ProfileTab>[] = [
+    { id: "details", label: "Details" },
+    {
+      id: "facts",
+      label: "Career facts",
+      count: facts.length,
+      attention: unconfirmedFactCount > 0,
+      attentionLabel: `${unconfirmedFactCount} unconfirmed career facts`,
+    },
+    {
+      id: "skills",
+      label: "Skills",
+      count: skills.length,
+      attention: unconfirmedSkillCount > 0,
+      attentionLabel: `${unconfirmedSkillCount} unconfirmed skills`,
+    },
+    { id: "links", label: "Links", count: links.length },
+  ];
 
   function handleSkillCreated(created: ProfileSkill) {
     setSkills((current) => [...current, created]);
@@ -120,85 +154,122 @@ export function CareerProfileWorkspace({
   }
 
   return (
-    <section className="workspace" aria-labelledby="career-profile-heading">
-      <div className="workspace-header">
-        <div>
-          <h2 id="career-profile-heading">Career profile</h2>
-          <p className="section-subtitle">
-            Manage your application contact details, links, skills, and confirmed career facts.
+    <section className="space-y-5" aria-labelledby="career-profile-heading">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h2
+            id="career-profile-heading"
+            className="text-xl font-semibold tracking-tight text-ink-primary"
+          >
+            Career profile
+          </h2>
+          <p className="mt-1 text-sm text-ink-secondary">
+            Manage application contact details, confirmed career facts, skills, and custom links.
           </p>
         </div>
+
         {!loading && loadError === "" && (
-          <p className="profile-summary-counts">
-            {links.length} links · {skills.length} skills · {confirmedFactCount}/{facts.length} facts confirmed
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge
+              variant={unconfirmedFactCount > 0 ? "warning" : "positive"}
+              className="tabular-nums"
+            >
+              {confirmedFactCount}/{facts.length} facts confirmed
+            </Badge>
+            <Badge variant="neutral" className="tabular-nums">
+              {skills.length} skills
+            </Badge>
+            <Badge variant="neutral" className="tabular-nums">
+              {links.length} links
+            </Badge>
+          </div>
         )}
       </div>
 
       {loading && (
-        <p role="status" aria-live="polite" className="status-message">
-          Loading career profile…
-        </p>
-      )}
-
-      {loadError !== "" && (
-        <div className="load-error-box">
-          <p role="status" aria-live="polite" className="status-message status-error">
-            {loadError}
-          </p>
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => void loadBundle(() => false)}
-          >
-            Try again
-          </button>
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center gap-2.5 py-8 text-sm text-ink-secondary"
+        >
+          <Loader2 className="h-4 w-4 animate-spin text-accent" aria-hidden="true" />
+          <span>Loading career profile…</span>
         </div>
       )}
 
+      {loadError !== "" && (
+        <AlertBanner
+          variant="error"
+          actions={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void loadBundle(() => false)}
+            >
+              Try again
+            </Button>
+          }
+        >
+          {loadError}
+        </AlertBanner>
+      )}
+
       {!loading && loadError === "" && (
-        <div className="profile-sections">
-          <nav className="section-jump-nav" aria-label="Career profile sections">
-            <a href="#profile-details-section">Application details</a>
-            <a href="#profile-links-section">Custom links</a>
-            <a href="#profile-skills-section">Skills</a>
-            <a href="#profile-facts-section">Career facts</a>
-          </nav>
-
-          <ProfileDetailsSection
-            profile={profile}
-            busy={busy}
-            onProfileSaved={setProfile}
-            onSessionExpired={onSessionExpired}
+        <div className="space-y-5">
+          <Tabs
+            tabs={tabs}
+            activeTab={activeTab}
+            ariaLabel="Career profile sections"
+            idPrefix="profile"
+            onSelect={onSelectTab}
           />
 
-          <ProfileLinksSection
-            links={links}
-            busy={busy}
-            onLinksChanged={setLinks}
-            onSessionExpired={onSessionExpired}
-          />
-
-          <ProfileSkillsSection
-            skills={skills}
-            facts={facts}
-            busy={busy}
-            onSkillCreated={handleSkillCreated}
-            onSkillUpdated={handleSkillUpdated}
-            onSkillDeleted={handleSkillDeleted}
-            onFactCreated={handleFactCreated}
-            onSessionExpired={onSessionExpired}
-          />
-
-          <ProfileFactsSection
-            facts={facts}
-            skills={skills}
-            busy={busy}
-            onFactCreated={handleFactCreated}
-            onFactUpdated={handleFactUpdated}
-            onFactDeleted={handleFactDeleted}
-            onSessionExpired={onSessionExpired}
-          />
+          <div
+            id={`profile-panel-${activeTab}`}
+            role="tabpanel"
+            aria-labelledby={`profile-tab-${activeTab}`}
+            tabIndex={0}
+          >
+            {activeTab === "details" && (
+              <ProfileDetailsSection
+                profile={profile}
+                busy={busy}
+                onProfileSaved={setProfile}
+                onSessionExpired={onSessionExpired}
+              />
+            )}
+            {activeTab === "facts" && (
+              <ProfileFactsSection
+                facts={facts}
+                skills={skills}
+                busy={busy}
+                onFactCreated={handleFactCreated}
+                onFactUpdated={handleFactUpdated}
+                onFactDeleted={handleFactDeleted}
+                onSessionExpired={onSessionExpired}
+              />
+            )}
+            {activeTab === "skills" && (
+              <ProfileSkillsSection
+                skills={skills}
+                facts={facts}
+                busy={busy}
+                onSkillCreated={handleSkillCreated}
+                onSkillUpdated={handleSkillUpdated}
+                onSkillDeleted={handleSkillDeleted}
+                onFactCreated={handleFactCreated}
+                onSessionExpired={onSessionExpired}
+              />
+            )}
+            {activeTab === "links" && (
+              <ProfileLinksSection
+                links={links}
+                busy={busy}
+                onLinksChanged={setLinks}
+                onSessionExpired={onSessionExpired}
+              />
+            )}
+          </div>
         </div>
       )}
     </section>

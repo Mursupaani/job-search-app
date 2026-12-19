@@ -1,5 +1,12 @@
 import { useMemo, useState } from "react";
 import type { FormEvent } from "react";
+import { Check, Layers, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { AlertBanner } from "./components/ui/AlertBanner.tsx";
+import { Badge } from "./components/ui/Badge.tsx";
+import { Button } from "./components/ui/Button.tsx";
+import { Drawer } from "./components/ui/Drawer.tsx";
+import { EmptyState } from "./components/ui/EmptyState.tsx";
+import { Field, inputClassName } from "./components/ui/Field.tsx";
 import {
   factCategories,
   factCategoryLabels,
@@ -77,19 +84,17 @@ export function ProfileSkillsSection({
   onSessionExpired,
 }: ProfileSkillsSectionProps) {
   const [filter, setFilter] = useState<SkillFilter>("all");
-  const [showAddForm, setShowAddForm] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
 
-  const [addDraft, setAddDraft] = useState<SkillDraft>(emptySkillDraft);
-  const [addErrors, setAddErrors] = useState<Partial<Record<SkillField, string>>>({});
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [draft, setDraft] = useState<SkillDraft>(emptySkillDraft);
+  const [errors, setErrors] = useState<Partial<Record<SkillField, string>>>({});
   const [includeUsageFact, setIncludeUsageFact] = useState(false);
   const [usageDraft, setUsageDraft] = useState<SkillUsageFactDraft>(emptyUsageFactDraft);
   const [usageErrors, setUsageErrors] = useState<Partial<Record<SkillUsageFactField, string>>>({});
-  const [adding, setAdding] = useState(false);
-
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [editDraft, setEditDraft] = useState<SkillDraft>(emptySkillDraft);
-  const [editErrors, setEditErrors] = useState<Partial<Record<SkillField, string>>>({});
-  const [savingEdit, setSavingEdit] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
 
   const [busySkillId, setBusySkillId] = useState<number | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
@@ -104,33 +109,73 @@ export function ProfileSkillsSection({
     () => skills.filter((skill) => skill.category === "professional").length,
     [skills],
   );
-  const visibleSkills = useMemo(
-    () => (filter === "all" ? skills : skills.filter((skill) => skill.category === filter)),
-    [skills, filter],
+  const unconfirmedCount = useMemo(
+    () => skills.filter((skill) => !skill.confirmed).length,
+    [skills],
   );
 
-  function resetAddForm() {
-    setAddDraft(emptySkillDraft());
-    setAddErrors({});
+  const visibleSkills = useMemo(() => {
+    const needle = searchQuery.trim().toLowerCase();
+    return skills.filter((skill) => {
+      if (filter !== "all" && skill.category !== filter) return false;
+      if (needle !== "") {
+        const hay = `${skill.name} ${skill.proficiency ?? ""} ${skill.notes ?? ""}`.toLowerCase();
+        if (!hay.includes(needle)) return false;
+      }
+      return true;
+    });
+  }, [skills, filter, searchQuery]);
+
+  function openAddDrawer() {
+    setEditingId(null);
+    setDraft(emptySkillDraft());
+    setErrors({});
     setIncludeUsageFact(false);
     setUsageDraft(emptyUsageFactDraft());
     setUsageErrors({});
+    setFormError("");
+    setDrawerOpen(true);
   }
 
-  async function handleAddSubmit(event: FormEvent<HTMLFormElement>) {
+  function openEditDrawer(skill: ProfileSkill) {
+    setEditingId(skill.id);
+    setDraft({
+      name: skill.name,
+      category: skill.category,
+      proficiency: skill.proficiency ?? "",
+      notes: skill.notes ?? "",
+      factIds: [...skill.factIds],
+    });
+    setErrors({});
+    setIncludeUsageFact(false);
+    setUsageErrors({});
+    setFormError("");
+    setDrawerOpen(true);
+  }
+
+  function closeDrawer() {
+    if (saving) return;
+    setDrawerOpen(false);
+    setEditingId(null);
+    setErrors({});
+    setUsageErrors({});
+    setFormError("");
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const skillValidation = validateSkillDraft(addDraft);
-    const usageValidation = includeUsageFact ? validateSkillUsageFactDraft(usageDraft) : null;
+    const skillValidation = validateSkillDraft(draft);
+    const usageValidation =
+      editingId === null && includeUsageFact ? validateSkillUsageFactDraft(usageDraft) : null;
 
     const nextSkillErrors = skillValidation.ok ? {} : skillValidation.fieldErrors;
     const nextUsageErrors =
       usageValidation && !usageValidation.ok ? usageValidation.fieldErrors : {};
 
     if (!skillValidation.ok || (usageValidation && !usageValidation.ok)) {
-      setAddErrors(nextSkillErrors);
+      setErrors(nextSkillErrors);
       setUsageErrors(nextUsageErrors);
-      setStatusError(true);
-      setStatusMessage(
+      setFormError(
         !skillValidation.ok
           ? skillValidation.error
           : usageValidation && !usageValidation.ok
@@ -140,144 +185,101 @@ export function ProfileSkillsSection({
       return;
     }
 
-    setAddErrors({});
+    setErrors({});
     setUsageErrors({});
-    setAdding(true);
-    setStatusError(false);
-    setStatusMessage("Saving skill…");
+    setFormError("");
+    setSaving(true);
 
     try {
-      const skillResult = await createProfileSkill(skillValidation.value);
-      if (skillResult.status === "unauthenticated") {
-        onSessionExpired();
-        return;
-      }
-      if (skillResult.status === "conflict") {
-        setAddErrors({ name: skillResult.message });
-        setStatusError(true);
-        setStatusMessage(skillResult.message);
-        return;
-      }
-      if (skillResult.status === "validation-error") {
-        setStatusError(true);
-        setStatusMessage(skillResult.message);
-        return;
-      }
+      if (editingId === null) {
+        const skillResult = await createProfileSkill(skillValidation.value);
+        if (skillResult.status === "unauthenticated") {
+          onSessionExpired();
+          return;
+        }
+        if (skillResult.status === "conflict") {
+          setErrors({ name: skillResult.message });
+          setFormError(skillResult.message);
+          return;
+        }
+        if (skillResult.status === "validation-error") {
+          setFormError(skillResult.message);
+          return;
+        }
 
-      onSkillCreated(skillResult.skill);
+        onSkillCreated(skillResult.skill);
 
-      if (usageValidation && usageValidation.ok) {
-        try {
-          const factResult = await createCareerFact({
-            ...usageValidation.value,
-            skillIds: [skillResult.skill.id],
-          });
-          if (factResult.status === "unauthenticated") {
-            onSessionExpired();
+        if (usageValidation && usageValidation.ok) {
+          try {
+            const factResult = await createCareerFact({
+              ...usageValidation.value,
+              skillIds: [skillResult.skill.id],
+            });
+            if (factResult.status === "unauthenticated") {
+              onSessionExpired();
+              return;
+            }
+            if (factResult.status === "validation-error") {
+              setDrawerOpen(false);
+              setStatusError(true);
+              setStatusMessage(
+                `Saved skill "${skillResult.skill.name}", but could not save usage details: ${factResult.message}`,
+              );
+              return;
+            }
+            onFactCreated(factResult.fact);
+            setDrawerOpen(false);
+            setStatusError(false);
+            setStatusMessage(
+              `Added skill "${skillResult.skill.name}" and linked unconfirmed career fact "${factResult.fact.title}".`,
+            );
             return;
-          }
-          if (factResult.status === "validation-error") {
-            resetAddForm();
-            setShowAddForm(false);
+          } catch {
+            setDrawerOpen(false);
             setStatusError(true);
             setStatusMessage(
-              `Saved skill "${skillResult.skill.name}", but could not save usage details: ${factResult.message}`,
+              `Saved skill "${skillResult.skill.name}", but could not save the linked usage details. You can add it under Career facts.`,
             );
             return;
           }
-          onFactCreated(factResult.fact);
-          resetAddForm();
-          setShowAddForm(false);
-          setStatusError(false);
-          setStatusMessage(
-            `Added skill "${skillResult.skill.name}" and linked unconfirmed career fact "${factResult.fact.title}".`,
-          );
-          return;
-        } catch {
-          resetAddForm();
-          setShowAddForm(false);
-          setStatusError(true);
-          setStatusMessage(
-            `Saved skill "${skillResult.skill.name}", but could not save the linked usage details. You can add it under Career facts.`,
-          );
+        }
+
+        setDrawerOpen(false);
+        setStatusError(false);
+        setStatusMessage(`Added skill "${skillResult.skill.name}".`);
+      } else {
+        const result = await updateProfileSkill(editingId, skillValidation.value);
+        if (result.status === "unauthenticated") {
+          onSessionExpired();
           return;
         }
-      }
-
-      resetAddForm();
-      setShowAddForm(false);
-      setStatusError(false);
-      setStatusMessage(`Added skill "${skillResult.skill.name}".`);
-    } catch {
-      setStatusError(true);
-      setStatusMessage("Could not add skill.");
-    } finally {
-      setAdding(false);
-    }
-  }
-
-  function startEditing(skill: ProfileSkill) {
-    setEditingId(skill.id);
-    setEditDraft({
-      name: skill.name,
-      category: skill.category,
-      proficiency: skill.proficiency ?? "",
-      notes: skill.notes ?? "",
-      factIds: [...skill.factIds],
-    });
-    setEditErrors({});
-    setStatusMessage("");
-    setStatusError(false);
-  }
-
-  async function handleEditSubmit(event: FormEvent<HTMLFormElement>, skillId: number) {
-    event.preventDefault();
-    const validation = validateSkillDraft(editDraft);
-    if (!validation.ok) {
-      setEditErrors(validation.fieldErrors);
-      setStatusError(true);
-      setStatusMessage(validation.error);
-      return;
-    }
-
-    setEditErrors({});
-    setSavingEdit(true);
-    setStatusError(false);
-    setStatusMessage("Saving skill…");
-
-    try {
-      const result = await updateProfileSkill(skillId, validation.value);
-      if (result.status === "unauthenticated") {
-        onSessionExpired();
-        return;
-      }
-      if (result.status === "not-found") {
-        onSkillDeleted(skillId);
+        if (result.status === "not-found") {
+          onSkillDeleted(editingId);
+          setDrawerOpen(false);
+          setEditingId(null);
+          setStatusError(true);
+          setStatusMessage("That skill was already removed.");
+          return;
+        }
+        if (result.status === "conflict") {
+          setErrors({ name: result.message });
+          setFormError(result.message);
+          return;
+        }
+        if (result.status === "validation-error") {
+          setFormError(result.message);
+          return;
+        }
+        onSkillUpdated(result.skill);
+        setDrawerOpen(false);
         setEditingId(null);
-        setStatusError(true);
-        setStatusMessage("That skill was already removed.");
-        return;
+        setStatusError(false);
+        setStatusMessage(`Updated skill "${result.skill.name}".`);
       }
-      if (result.status === "conflict") {
-        setEditErrors({ name: result.message });
-        setStatusError(true);
-        setStatusMessage(result.message);
-        return;
-      }
-      if (result.status === "validation-error") {
-        setStatusError(true);
-        setStatusMessage(result.message);
-        return;
-      }
-      onSkillUpdated(result.skill);
-      setEditingId(null);
-      setStatusError(false);
-      setStatusMessage(`Updated skill "${result.skill.name}".`);
     } catch {
-      setStatusError(true);
-      setStatusMessage("Could not update skill.");
+      setFormError("Could not save skill.");
     } finally {
-      setSavingEdit(false);
+      setSaving(false);
     }
   }
 
@@ -285,9 +287,6 @@ export function ProfileSkillsSection({
     const nextConfirmed = !skill.confirmed;
     setBusySkillId(skill.id);
     setStatusError(false);
-    setStatusMessage(
-      nextConfirmed ? `Confirming "${skill.name}"…` : `Unconfirming "${skill.name}"…`,
-    );
 
     try {
       const result = await setSkillConfirmed(skill.id, nextConfirmed);
@@ -324,7 +323,6 @@ export function ProfileSkillsSection({
   async function handleDelete(skill: ProfileSkill) {
     setBusySkillId(skill.id);
     setStatusError(false);
-    setStatusMessage(`Removing "${skill.name}"…`);
 
     try {
       const result = await deleteProfileSkill(skill.id);
@@ -340,6 +338,7 @@ export function ProfileSkillsSection({
       }
       onSkillDeleted(skill.id);
       if (editingId === skill.id) {
+        setDrawerOpen(false);
         setEditingId(null);
       }
       setStatusError(false);
@@ -352,106 +351,287 @@ export function ProfileSkillsSection({
     }
   }
 
+  const formId = "skill-drawer-form";
+
   return (
-    <section
-      id="profile-skills-section"
-      className="profile-section"
-      aria-labelledby="profile-skills-heading"
-    >
-      <div className="profile-section-header">
-        <div>
-          <h3 id="profile-skills-heading">Skills ({skills.length})</h3>
-          <p className="section-subtitle">
-            Track technical and professional skills and link them to career facts showing where you applied them.
-          </p>
-        </div>
-        <button
-          type="button"
-          className="secondary-button"
-          aria-expanded={showAddForm}
-          disabled={busy}
-          onClick={() => {
-            setShowAddForm((open) => !open);
-            setAddErrors({});
-            setUsageErrors({});
-          }}
+    <div id="profile-skills-section" className="space-y-4">
+      {unconfirmedCount > 0 && (
+        <AlertBanner
+          variant="warning"
+          title={`${unconfirmedCount} ${unconfirmedCount === 1 ? "skill" : "skills"} awaiting confirmation`}
         >
-          {showAddForm ? "Close" : "Add skill"}
-        </button>
-      </div>
+          Confirm skills before they are treated as verified evidence during matching and drafting.
+        </AlertBanner>
+      )}
 
-      <div className="filter-group" role="group" aria-label="Filter skills by category">
-        <button
-          type="button"
-          className={filter === "all" ? "filter-button filter-button-active" : "filter-button"}
-          aria-pressed={filter === "all"}
-          onClick={() => setFilter("all")}
-        >
-          All ({skills.length})
-        </button>
-        <button
-          type="button"
-          className={filter === "technical" ? "filter-button filter-button-active" : "filter-button"}
-          aria-pressed={filter === "technical"}
-          onClick={() => setFilter("technical")}
-        >
-          Technical ({technicalCount})
-        </button>
-        <button
-          type="button"
-          className={
-            filter === "professional" ? "filter-button filter-button-active" : "filter-button"
+      {statusMessage !== "" && (
+        <AlertBanner
+          variant={statusError ? "error" : "success"}
+          actions={
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Dismiss message"
+              onClick={() => setStatusMessage("")}
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
           }
-          aria-pressed={filter === "professional"}
-          onClick={() => setFilter("professional")}
         >
-          Professional ({professionalCount})
-        </button>
+          {statusMessage}
+        </AlertBanner>
+      )}
+
+      {/* Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex rounded-lg border border-border-subtle bg-surface-subtle p-0.5"
+            role="group"
+            aria-label="Filter skills by category"
+          >
+            {(
+              [
+                { id: "all", label: `All (${skills.length})` },
+                { id: "technical", label: `Technical (${technicalCount})` },
+                { id: "professional", label: `Professional (${professionalCount})` },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={filter === opt.id}
+                onClick={() => setFilter(opt.id)}
+                className={[
+                  "rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap",
+                  filter === opt.id
+                    ? "bg-surface-card text-ink-primary shadow-xs"
+                    : "text-ink-secondary hover:text-ink-primary",
+                ].join(" ")}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search skills…"
+              aria-label="Search skills"
+              className="h-8 w-44 rounded-lg border border-border-strong bg-surface-card pl-8 pr-3 text-xs text-ink-primary placeholder:text-ink-muted focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25 sm:w-52"
+            />
+          </div>
+        </div>
+
+        <Button variant="primary" size="sm" disabled={busy} onClick={openAddDrawer}>
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+          Add skill
+        </Button>
       </div>
 
-      {showAddForm && (
+      {/* Skills 2-column grid */}
+      {visibleSkills.length === 0 ? (
+        <EmptyState
+          icon={<Layers className="h-5 w-5" aria-hidden="true" />}
+          title={skills.length === 0 ? "No skills saved yet" : "No matching skills"}
+          description={
+            skills.length === 0
+              ? "Add technical and professional skills and link them to career facts showing where you applied them."
+              : "Try another category or search term."
+          }
+          action={
+            skills.length === 0 ? (
+              <Button variant="primary" size="sm" disabled={busy} onClick={openAddDrawer}>
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Add your first skill
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {visibleSkills.map((skill) => {
+            const isBusy = busy || busySkillId === skill.id;
+            const linkedFacts = skill.factIds
+              .map((factId) => factById.get(factId))
+              .filter((fact): fact is CareerFact => fact !== undefined);
+
+            return (
+              <li
+                key={skill.id}
+                className={[
+                  "flex flex-col justify-between gap-3 rounded-xl border bg-surface-card p-4 shadow-xs",
+                  skill.confirmed ? "border-border-subtle" : "border-warning-border",
+                ].join(" ")}
+              >
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1.5">
+                      <h4 className="text-sm font-semibold text-ink-primary">{skill.name}</h4>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant={skill.confirmed ? "positive" : "warning"}>
+                          {skill.confirmed ? "Confirmed" : "Unconfirmed"}
+                        </Badge>
+                        <Badge variant="neutral">{skillCategoryLabels[skill.category]}</Badge>
+                        <Badge variant="neutral">{profileSourceLabels[skill.source]}</Badge>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Edit ${skill.name}`}
+                        title="Edit"
+                        disabled={isBusy}
+                        onClick={() => openEditDrawer(skill)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Remove ${skill.name}`}
+                        title="Remove"
+                        disabled={isBusy}
+                        onClick={() => void handleDelete(skill)}
+                        className="text-danger-ink hover:bg-danger-soft"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  </div>
+
+                  {skill.proficiency && (
+                    <p className="text-xs text-ink-secondary">
+                      <span className="font-medium text-ink-primary">Proficiency:</span>{" "}
+                      {skill.proficiency}
+                    </p>
+                  )}
+
+                  {skill.notes && (
+                    <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-ink-secondary">
+                      {skill.notes}
+                    </p>
+                  )}
+
+                  {linkedFacts.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      {linkedFacts.map((fact) => (
+                        <Badge key={fact.id} variant="accent">
+                          {fact.title}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-end border-t border-border-subtle pt-2.5">
+                  {skill.confirmed ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={isBusy}
+                      onClick={() => void handleToggleConfirm(skill)}
+                    >
+                      Unconfirm
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={isBusy}
+                      onClick={() => void handleToggleConfirm(skill)}
+                    >
+                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      Confirm
+                    </Button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {/* Add / Edit Skill Drawer */}
+      <Drawer
+        open={drawerOpen}
+        title={editingId === null ? "Add skill" : "Edit skill"}
+        subtitle="Track technical or professional skills and link them to supporting career facts."
+        onClose={closeDrawer}
+        footer={
+          <div className="ml-auto flex items-center gap-2">
+            <Button variant="secondary" disabled={saving} onClick={closeDrawer}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form={formId}
+              variant="primary"
+              loading={saving}
+              disabled={busy}
+            >
+              {saving ? "Saving…" : editingId === null ? "Save skill" : "Save changes"}
+            </Button>
+          </div>
+        }
+      >
         <form
-          className="inline-card-form"
+          id={formId}
+          className="space-y-4"
           noValidate
-          onSubmit={(event) => void handleAddSubmit(event)}
+          onSubmit={(event) => void handleSubmit(event)}
         >
-          <div className="field-grid">
-            <div className="field">
-              <label htmlFor="new-skill-name">Skill name</label>
+          {formError !== "" && <AlertBanner variant="error">{formError}</AlertBanner>}
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              htmlFor="skill-name"
+              label="Skill name"
+              error={errors.name}
+              errorId="skill-name-error"
+            >
               <input
-                id="new-skill-name"
-                name="name"
-                value={addDraft.name}
-                aria-invalid={addErrors.name ? "true" : undefined}
-                aria-describedby={addErrors.name ? "new-skill-name-error" : undefined}
+                id="skill-name"
+                value={draft.name}
+                aria-invalid={errors.name ? "true" : undefined}
+                aria-describedby={errors.name ? "skill-name-error" : undefined}
                 onChange={(event) => {
-                  setAddDraft((current) => ({ ...current, name: event.target.value }));
-                  if (addErrors.name) {
-                    setAddErrors((current) => ({ ...current, name: undefined }));
+                  setDraft((current) => ({ ...current, name: event.target.value }));
+                  if (errors.name) {
+                    setErrors((current) => ({ ...current, name: undefined }));
                   }
                 }}
+                className={inputClassName(Boolean(errors.name))}
               />
-              {addErrors.name && (
-                <p id="new-skill-name-error" className="field-error" role="alert">
-                  {addErrors.name}
-                </p>
-              )}
-            </div>
+            </Field>
 
-            <div className="field">
-              <label htmlFor="new-skill-category">Category</label>
+            <Field
+              htmlFor="skill-category"
+              label="Category"
+              error={errors.category}
+              errorId="skill-category-error"
+            >
               <select
-                id="new-skill-category"
-                name="category"
-                value={addDraft.category}
-                aria-invalid={addErrors.category ? "true" : undefined}
-                aria-describedby={addErrors.category ? "new-skill-category-error" : undefined}
+                id="skill-category"
+                value={draft.category}
+                aria-invalid={errors.category ? "true" : undefined}
+                aria-describedby={errors.category ? "skill-category-error" : undefined}
                 onChange={(event) =>
-                  setAddDraft((current) => ({
+                  setDraft((current) => ({
                     ...current,
                     category: event.target.value as SkillCategory,
                   }))
                 }
+                className={inputClassName(Boolean(errors.category))}
               >
                 {skillCategories.map((category) => (
                   <option key={category} value={category}>
@@ -459,597 +639,238 @@ export function ProfileSkillsSection({
                   </option>
                 ))}
               </select>
-              {addErrors.category && (
-                <p id="new-skill-category-error" className="field-error" role="alert">
-                  {addErrors.category}
-                </p>
-              )}
-            </div>
-
-            <div className="field">
-              <label htmlFor="new-skill-proficiency">Proficiency (optional)</label>
-              <input
-                id="new-skill-proficiency"
-                name="proficiency"
-                value={addDraft.proficiency}
-                aria-invalid={addErrors.proficiency ? "true" : undefined}
-                aria-describedby={addErrors.proficiency ? "new-skill-proficiency-error" : undefined}
-                onChange={(event) => {
-                  setAddDraft((current) => ({ ...current, proficiency: event.target.value }));
-                  if (addErrors.proficiency) {
-                    setAddErrors((current) => ({ ...current, proficiency: undefined }));
-                  }
-                }}
-              />
-              {addErrors.proficiency && (
-                <p id="new-skill-proficiency-error" className="field-error" role="alert">
-                  {addErrors.proficiency}
-                </p>
-              )}
-            </div>
+            </Field>
           </div>
 
-          <div className="field">
-            <label htmlFor="new-skill-notes">Notes (optional)</label>
-            <textarea
-              id="new-skill-notes"
-              name="notes"
-              rows={2}
-              value={addDraft.notes}
-              aria-invalid={addErrors.notes ? "true" : undefined}
-              aria-describedby={addErrors.notes ? "new-skill-notes-error" : undefined}
+          <Field
+            htmlFor="skill-proficiency"
+            label="Proficiency (optional)"
+            error={errors.proficiency}
+            errorId="skill-proficiency-error"
+          >
+            <input
+              id="skill-proficiency"
+              placeholder="e.g. Strong, Intermediate, 4 years"
+              value={draft.proficiency}
+              aria-invalid={errors.proficiency ? "true" : undefined}
+              aria-describedby={errors.proficiency ? "skill-proficiency-error" : undefined}
               onChange={(event) => {
-                setAddDraft((current) => ({ ...current, notes: event.target.value }));
-                if (addErrors.notes) {
-                  setAddErrors((current) => ({ ...current, notes: undefined }));
+                setDraft((current) => ({ ...current, proficiency: event.target.value }));
+                if (errors.proficiency) {
+                  setErrors((current) => ({ ...current, proficiency: undefined }));
                 }
               }}
+              className={inputClassName(Boolean(errors.proficiency))}
             />
-            {addErrors.notes && (
-              <p id="new-skill-notes-error" className="field-error" role="alert">
-                {addErrors.notes}
-              </p>
-            )}
-          </div>
+          </Field>
+
+          <Field
+            htmlFor="skill-notes"
+            label="Notes (optional)"
+            error={errors.notes}
+            errorId="skill-notes-error"
+          >
+            <textarea
+              id="skill-notes"
+              rows={3}
+              value={draft.notes}
+              aria-invalid={errors.notes ? "true" : undefined}
+              aria-describedby={errors.notes ? "skill-notes-error" : undefined}
+              onChange={(event) => {
+                setDraft((current) => ({ ...current, notes: event.target.value }));
+                if (errors.notes) {
+                  setErrors((current) => ({ ...current, notes: undefined }));
+                }
+              }}
+              className={inputClassName(Boolean(errors.notes), "resize-y")}
+            />
+          </Field>
 
           {facts.length > 0 && (
-            <fieldset className="checkbox-group">
-              <legend>Link existing career facts (optional)</legend>
-              <div className="checkbox-list">
-                {facts.map((fact) => (
-                  <label key={fact.id} className="checkbox-cell">
-                    <input
-                      type="checkbox"
-                      checked={addDraft.factIds.includes(fact.id)}
-                      onChange={() =>
-                        setAddDraft((current) => ({
-                          ...current,
-                          factIds: toggleNumericId(current.factIds, fact.id),
-                        }))
-                      }
-                    />
-                    <span>
-                      {fact.title} ({factCategoryLabels[fact.category]})
-                    </span>
-                  </label>
-                ))}
+            <fieldset className="space-y-2 rounded-xl border border-border-subtle bg-surface-subtle/50 p-4">
+              <legend className="px-1 text-sm font-medium text-ink-primary">
+                Linked career facts (optional)
+              </legend>
+              <div className="flex flex-wrap gap-2">
+                {facts.map((fact) => {
+                  const checked = draft.factIds.includes(fact.id);
+                  return (
+                    <label
+                      key={fact.id}
+                      className={[
+                        "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                        checked
+                          ? "border-accent-border bg-accent-soft text-accent-ink"
+                          : "border-border-strong bg-surface-card text-ink-secondary hover:text-ink-primary",
+                      ].join(" ")}
+                    >
+                      <input
+                        type="checkbox"
+                        className="sr-only"
+                        checked={checked}
+                        onChange={() =>
+                          setDraft((current) => ({
+                            ...current,
+                            factIds: toggleNumericId(current.factIds, fact.id),
+                          }))
+                        }
+                      />
+                      {checked && <Check className="h-3 w-3" aria-hidden="true" />}
+                      <span>
+                        {fact.title}{" "}
+                        <span className="opacity-70">
+                          ({factCategoryLabels[fact.category]})
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
               </div>
             </fieldset>
           )}
 
-          <div className="usage-toggle">
-            <label className="checkbox-cell">
-              <input
-                type="checkbox"
-                checked={includeUsageFact}
-                onChange={(event) => {
-                  setIncludeUsageFact(event.target.checked);
-                  if (!event.target.checked) {
-                    setUsageErrors({});
-                  }
-                }}
-              />
-              <span>How I used this skill (also save a linked career fact)</span>
-            </label>
-          </div>
-
-          {includeUsageFact && (
-            <fieldset className="usage-fieldset">
-              <legend>How I used this skill</legend>
-              <p className="field-hint">
-                Saved as a linked career fact (starts unconfirmed so you can review it).
-              </p>
-              <div className="field-grid">
-                <div className="field">
-                  <label htmlFor="skill-usage-category">Fact category</label>
-                  <select
-                    id="skill-usage-category"
-                    value={usageDraft.category}
-                    aria-invalid={usageErrors.category ? "true" : undefined}
-                    aria-describedby={usageErrors.category ? "skill-usage-category-error" : undefined}
-                    onChange={(event) =>
-                      setUsageDraft((current) => ({
-                        ...current,
-                        category: event.target.value as FactCategory,
-                      }))
-                    }
-                  >
-                    {factCategories.map((category) => (
-                      <option key={category} value={category}>
-                        {factCategoryLabels[category]}
-                      </option>
-                    ))}
-                  </select>
-                  {usageErrors.category && (
-                    <p id="skill-usage-category-error" className="field-error" role="alert">
-                      {usageErrors.category}
-                    </p>
-                  )}
-                </div>
-
-                <div className="field">
-                  <label htmlFor="skill-usage-title">Role or project title</label>
-                  <input
-                    id="skill-usage-title"
-                    value={usageDraft.title}
-                    aria-invalid={usageErrors.title ? "true" : undefined}
-                    aria-describedby={usageErrors.title ? "skill-usage-title-error" : undefined}
-                    onChange={(event) => {
-                      setUsageDraft((current) => ({ ...current, title: event.target.value }));
-                      if (usageErrors.title) {
-                        setUsageErrors((current) => ({ ...current, title: undefined }));
-                      }
-                    }}
-                  />
-                  {usageErrors.title && (
-                    <p id="skill-usage-title-error" className="field-error" role="alert">
-                      {usageErrors.title}
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <div className="field">
-                <label htmlFor="skill-usage-summary">How you applied this skill</label>
-                <textarea
-                  id="skill-usage-summary"
-                  rows={3}
-                  value={usageDraft.summary}
-                  aria-invalid={usageErrors.summary ? "true" : undefined}
-                  aria-describedby={usageErrors.summary ? "skill-usage-summary-error" : undefined}
+          {editingId === null && (
+            <div className="space-y-3 rounded-xl border border-border-subtle bg-surface-subtle/50 p-4">
+              <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-ink-primary">
+                <input
+                  type="checkbox"
+                  checked={includeUsageFact}
                   onChange={(event) => {
-                    setUsageDraft((current) => ({ ...current, summary: event.target.value }));
-                    if (usageErrors.summary) {
-                      setUsageErrors((current) => ({ ...current, summary: undefined }));
-                    }
+                    setIncludeUsageFact(event.target.checked);
+                    setUsageErrors({});
                   }}
                 />
-                {usageErrors.summary && (
-                  <p id="skill-usage-summary-error" className="field-error" role="alert">
-                    {usageErrors.summary}
-                  </p>
-                )}
-              </div>
+                <span>Also add a linked usage career fact</span>
+              </label>
 
-              <div className="field-grid">
-                <div className="field">
-                  <label htmlFor="skill-usage-outcomes">Outcomes (optional)</label>
-                  <textarea
-                    id="skill-usage-outcomes"
-                    rows={2}
-                    value={usageDraft.outcomes}
-                    aria-invalid={usageErrors.outcomes ? "true" : undefined}
-                    aria-describedby={usageErrors.outcomes ? "skill-usage-outcomes-error" : undefined}
-                    onChange={(event) => {
-                      setUsageDraft((current) => ({ ...current, outcomes: event.target.value }));
-                      if (usageErrors.outcomes) {
-                        setUsageErrors((current) => ({ ...current, outcomes: undefined }));
-                      }
-                    }}
-                  />
-                  {usageErrors.outcomes && (
-                    <p id="skill-usage-outcomes-error" className="field-error" role="alert">
-                      {usageErrors.outcomes}
-                    </p>
-                  )}
-                </div>
-
-                <div className="field">
-                  <label htmlFor="skill-usage-context">Context (optional)</label>
-                  <textarea
-                    id="skill-usage-context"
-                    rows={2}
-                    value={usageDraft.context}
-                    aria-invalid={usageErrors.context ? "true" : undefined}
-                    aria-describedby={usageErrors.context ? "skill-usage-context-error" : undefined}
-                    onChange={(event) => {
-                      setUsageDraft((current) => ({ ...current, context: event.target.value }));
-                      if (usageErrors.context) {
-                        setUsageErrors((current) => ({ ...current, context: undefined }));
-                      }
-                    }}
-                  />
-                  {usageErrors.context && (
-                    <p id="skill-usage-context-error" className="field-error" role="alert">
-                      {usageErrors.context}
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <div className="field-grid">
-                <div className="field">
-                  <label htmlFor="skill-usage-start">Start month (optional)</label>
-                  <input
-                    id="skill-usage-start"
-                    placeholder="YYYY-MM"
-                    value={usageDraft.startMonth}
-                    aria-invalid={usageErrors.startMonth ? "true" : undefined}
-                    aria-describedby={usageErrors.startMonth ? "skill-usage-start-error" : undefined}
-                    onChange={(event) => {
-                      setUsageDraft((current) => ({ ...current, startMonth: event.target.value }));
-                      if (usageErrors.startMonth) {
-                        setUsageErrors((current) => ({ ...current, startMonth: undefined }));
-                      }
-                    }}
-                  />
-                  {usageErrors.startMonth && (
-                    <p id="skill-usage-start-error" className="field-error" role="alert">
-                      {usageErrors.startMonth}
-                    </p>
-                  )}
-                </div>
-
-                <div className="field">
-                  <label htmlFor="skill-usage-end">End month (optional)</label>
-                  <input
-                    id="skill-usage-end"
-                    placeholder="YYYY-MM"
-                    value={usageDraft.endMonth}
-                    aria-invalid={usageErrors.endMonth ? "true" : undefined}
-                    aria-describedby={usageErrors.endMonth ? "skill-usage-end-error" : undefined}
-                    onChange={(event) => {
-                      setUsageDraft((current) => ({ ...current, endMonth: event.target.value }));
-                      if (usageErrors.endMonth) {
-                        setUsageErrors((current) => ({ ...current, endMonth: undefined }));
-                      }
-                    }}
-                  />
-                  {usageErrors.endMonth && (
-                    <p id="skill-usage-end-error" className="field-error" role="alert">
-                      {usageErrors.endMonth}
-                    </p>
-                  )}
-                </div>
-
-                <div className="field">
-                  <label htmlFor="skill-usage-duration">Duration (optional)</label>
-                  <input
-                    id="skill-usage-duration"
-                    value={usageDraft.duration}
-                    aria-invalid={usageErrors.duration ? "true" : undefined}
-                    aria-describedby={usageErrors.duration ? "skill-usage-duration-error" : undefined}
-                    onChange={(event) => {
-                      setUsageDraft((current) => ({ ...current, duration: event.target.value }));
-                      if (usageErrors.duration) {
-                        setUsageErrors((current) => ({ ...current, duration: undefined }));
-                      }
-                    }}
-                  />
-                  {usageErrors.duration && (
-                    <p id="skill-usage-duration-error" className="field-error" role="alert">
-                      {usageErrors.duration}
-                    </p>
-                  )}
-                </div>
-
-                <div className="field">
-                  <label htmlFor="skill-usage-recency">Recency (optional)</label>
-                  <input
-                    id="skill-usage-recency"
-                    value={usageDraft.recency}
-                    aria-invalid={usageErrors.recency ? "true" : undefined}
-                    aria-describedby={usageErrors.recency ? "skill-usage-recency-error" : undefined}
-                    onChange={(event) => {
-                      setUsageDraft((current) => ({ ...current, recency: event.target.value }));
-                      if (usageErrors.recency) {
-                        setUsageErrors((current) => ({ ...current, recency: undefined }));
-                      }
-                    }}
-                  />
-                  {usageErrors.recency && (
-                    <p id="skill-usage-recency-error" className="field-error" role="alert">
-                      {usageErrors.recency}
-                    </p>
-                  )}
-                </div>
-              </div>
-            </fieldset>
-          )}
-
-          <div className="button-row">
-            <button type="submit" className="primary-button" disabled={adding || busy}>
-              {adding ? "Saving…" : "Save skill"}
-            </button>
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={adding}
-              onClick={() => {
-                setShowAddForm(false);
-                resetAddForm();
-              }}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
-
-      <p
-        role="status"
-        aria-live="polite"
-        className={statusError ? "status-message status-error" : "status-message"}
-      >
-        {statusMessage}
-      </p>
-
-      {visibleSkills.length === 0 ? (
-        <p className="empty-state">
-          {skills.length === 0
-            ? "No skills saved yet."
-            : "No skills match the selected category."}
-        </p>
-      ) : (
-        <ul className="profile-list">
-          {visibleSkills.map((skill) => {
-            const isEditing = editingId === skill.id;
-            const isBusy = busy || busySkillId === skill.id;
-            const linkedFacts = skill.factIds
-              .map((factId) => factById.get(factId))
-              .filter((fact): fact is CareerFact => fact !== undefined);
-
-            return (
-              <li key={skill.id} className="profile-item">
-                {isEditing ? (
-                  <form
-                    className="inline-card-form"
-                    noValidate
-                    onSubmit={(event) => void handleEditSubmit(event, skill.id)}
-                  >
-                    <div className="field-grid">
-                      <div className="field">
-                        <label htmlFor={`edit-skill-name-${skill.id}`}>Skill name</label>
-                        <input
-                          id={`edit-skill-name-${skill.id}`}
-                          value={editDraft.name}
-                          aria-invalid={editErrors.name ? "true" : undefined}
-                          aria-describedby={
-                            editErrors.name ? `edit-skill-name-error-${skill.id}` : undefined
-                          }
-                          onChange={(event) => {
-                            setEditDraft((current) => ({ ...current, name: event.target.value }));
-                            if (editErrors.name) {
-                              setEditErrors((current) => ({ ...current, name: undefined }));
-                            }
-                          }}
-                        />
-                        {editErrors.name && (
-                          <p
-                            id={`edit-skill-name-error-${skill.id}`}
-                            className="field-error"
-                            role="alert"
-                          >
-                            {editErrors.name}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="field">
-                        <label htmlFor={`edit-skill-category-${skill.id}`}>Category</label>
-                        <select
-                          id={`edit-skill-category-${skill.id}`}
-                          value={editDraft.category}
-                          aria-invalid={editErrors.category ? "true" : undefined}
-                          aria-describedby={
-                            editErrors.category
-                              ? `edit-skill-category-error-${skill.id}`
-                              : undefined
-                          }
-                          onChange={(event) =>
-                            setEditDraft((current) => ({
-                              ...current,
-                              category: event.target.value as SkillCategory,
-                            }))
-                          }
-                        >
-                          {skillCategories.map((category) => (
-                            <option key={category} value={category}>
-                              {skillCategoryLabels[category]}
-                            </option>
-                          ))}
-                        </select>
-                        {editErrors.category && (
-                          <p
-                            id={`edit-skill-category-error-${skill.id}`}
-                            className="field-error"
-                            role="alert"
-                          >
-                            {editErrors.category}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="field">
-                        <label htmlFor={`edit-skill-proficiency-${skill.id}`}>
-                          Proficiency (optional)
-                        </label>
-                        <input
-                          id={`edit-skill-proficiency-${skill.id}`}
-                          value={editDraft.proficiency}
-                          aria-invalid={editErrors.proficiency ? "true" : undefined}
-                          aria-describedby={
-                            editErrors.proficiency
-                              ? `edit-skill-proficiency-error-${skill.id}`
-                              : undefined
-                          }
-                          onChange={(event) => {
-                            setEditDraft((current) => ({
-                              ...current,
-                              proficiency: event.target.value,
-                            }));
-                            if (editErrors.proficiency) {
-                              setEditErrors((current) => ({ ...current, proficiency: undefined }));
-                            }
-                          }}
-                        />
-                        {editErrors.proficiency && (
-                          <p
-                            id={`edit-skill-proficiency-error-${skill.id}`}
-                            className="field-error"
-                            role="alert"
-                          >
-                            {editErrors.proficiency}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor={`edit-skill-notes-${skill.id}`}>Notes (optional)</label>
-                      <textarea
-                        id={`edit-skill-notes-${skill.id}`}
-                        rows={2}
-                        value={editDraft.notes}
-                        aria-invalid={editErrors.notes ? "true" : undefined}
-                        aria-describedby={
-                          editErrors.notes ? `edit-skill-notes-error-${skill.id}` : undefined
+              {includeUsageFact && (
+                <div className="space-y-3 border-t border-border-subtle pt-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field
+                      htmlFor="skill-usage-category"
+                      label="Fact category"
+                      error={usageErrors.category}
+                    >
+                      <select
+                        id="skill-usage-category"
+                        value={usageDraft.category}
+                        onChange={(event) =>
+                          setUsageDraft((current) => ({
+                            ...current,
+                            category: event.target.value as FactCategory,
+                          }))
                         }
-                        onChange={(event) => {
-                          setEditDraft((current) => ({ ...current, notes: event.target.value }));
-                          if (editErrors.notes) {
-                            setEditErrors((current) => ({ ...current, notes: undefined }));
-                          }
-                        }}
+                        className={inputClassName(Boolean(usageErrors.category))}
+                      >
+                        {factCategories.map((category) => (
+                          <option key={category} value={category}>
+                            {factCategoryLabels[category]}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field
+                      htmlFor="skill-usage-title"
+                      label="Fact title"
+                      error={usageErrors.title}
+                    >
+                      <input
+                        id="skill-usage-title"
+                        value={usageDraft.title}
+                        onChange={(event) =>
+                          setUsageDraft((current) => ({ ...current, title: event.target.value }))
+                        }
+                        className={inputClassName(Boolean(usageErrors.title))}
                       />
-                      {editErrors.notes && (
-                        <p
-                          id={`edit-skill-notes-error-${skill.id}`}
-                          className="field-error"
-                          role="alert"
-                        >
-                          {editErrors.notes}
-                        </p>
-                      )}
-                    </div>
-
-                    {facts.length > 0 && (
-                      <fieldset className="checkbox-group">
-                        <legend>Linked career facts</legend>
-                        <div className="checkbox-list">
-                          {facts.map((fact) => (
-                            <label key={fact.id} className="checkbox-cell">
-                              <input
-                                type="checkbox"
-                                checked={editDraft.factIds.includes(fact.id)}
-                                onChange={() =>
-                                  setEditDraft((current) => ({
-                                    ...current,
-                                    factIds: toggleNumericId(current.factIds, fact.id),
-                                  }))
-                                }
-                              />
-                              <span>
-                                {fact.title} ({factCategoryLabels[fact.category]})
-                              </span>
-                            </label>
-                          ))}
-                        </div>
-                      </fieldset>
-                    )}
-
-                    <div className="button-row">
-                      <button
-                        type="submit"
-                        className="primary-button"
-                        disabled={savingEdit || busy}
-                      >
-                        {savingEdit ? "Saving…" : "Save changes"}
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary-button"
-                        disabled={savingEdit}
-                        onClick={() => {
-                          setEditingId(null);
-                          setEditErrors({});
-                        }}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <div className="profile-item-row">
-                    <div className="profile-item-main">
-                      <div className="profile-item-title-row">
-                        <strong>{skill.name}</strong>
-                        <span className="badge">{skillCategoryLabels[skill.category]}</span>
-                        <span
-                          className={
-                            skill.confirmed ? "badge badge-confirmed" : "badge badge-unconfirmed"
-                          }
-                        >
-                          {skill.confirmed ? "Confirmed" : "Unconfirmed"}
-                        </span>
-                        <span className="badge">{profileSourceLabels[skill.source]}</span>
-                      </div>
-                      {skill.proficiency && (
-                        <p className="profile-item-meta">
-                          <strong>Proficiency:</strong> {skill.proficiency}
-                        </p>
-                      )}
-                      {skill.notes && <p className="profile-item-body">{skill.notes}</p>}
-                      {linkedFacts.length > 0 && (
-                        <p className="profile-item-meta">
-                          <strong>Linked career facts:</strong>{" "}
-                          {linkedFacts.map((fact) => fact.title).join(", ")}
-                        </p>
-                      )}
-                    </div>
-                    <div className="button-row">
-                      <button
-                        type="button"
-                        className="secondary-button small-button"
-                        disabled={isBusy}
-                        onClick={() => void handleToggleConfirm(skill)}
-                      >
-                        {skill.confirmed ? "Unconfirm" : "Confirm"}
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary-button small-button"
-                        disabled={isBusy}
-                        onClick={() => startEditing(skill)}
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary-button small-button danger-button"
-                        disabled={isBusy}
-                        onClick={() => void handleDelete(skill)}
-                      >
-                        Remove
-                      </button>
-                    </div>
+                    </Field>
                   </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
+
+                  <Field
+                    htmlFor="skill-usage-summary"
+                    label="How you applied this skill"
+                    error={usageErrors.summary}
+                  >
+                    <textarea
+                      id="skill-usage-summary"
+                      rows={2}
+                      value={usageDraft.summary}
+                      onChange={(event) =>
+                        setUsageDraft((current) => ({ ...current, summary: event.target.value }))
+                      }
+                      className={inputClassName(Boolean(usageErrors.summary), "resize-y")}
+                    />
+                  </Field>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field htmlFor="skill-usage-outcomes" label="Outcomes (optional)" error={usageErrors.outcomes}>
+                      <input
+                        id="skill-usage-outcomes"
+                        value={usageDraft.outcomes}
+                        onChange={(event) =>
+                          setUsageDraft((current) => ({ ...current, outcomes: event.target.value }))
+                        }
+                        className={inputClassName(Boolean(usageErrors.outcomes))}
+                      />
+                    </Field>
+                    <Field htmlFor="skill-usage-context" label="Context (optional)" error={usageErrors.context}>
+                      <input
+                        id="skill-usage-context"
+                        value={usageDraft.context}
+                        onChange={(event) =>
+                          setUsageDraft((current) => ({ ...current, context: event.target.value }))
+                        }
+                        className={inputClassName(Boolean(usageErrors.context))}
+                      />
+                    </Field>
+                    <Field htmlFor="skill-usage-start" label="Start month (optional)" error={usageErrors.startMonth}>
+                      <input
+                        id="skill-usage-start"
+                        placeholder="YYYY-MM"
+                        value={usageDraft.startMonth}
+                        onChange={(event) =>
+                          setUsageDraft((current) => ({ ...current, startMonth: event.target.value }))
+                        }
+                        className={inputClassName(Boolean(usageErrors.startMonth))}
+                      />
+                    </Field>
+                    <Field htmlFor="skill-usage-end" label="End month (optional)" error={usageErrors.endMonth}>
+                      <input
+                        id="skill-usage-end"
+                        placeholder="YYYY-MM"
+                        value={usageDraft.endMonth}
+                        onChange={(event) =>
+                          setUsageDraft((current) => ({ ...current, endMonth: event.target.value }))
+                        }
+                        className={inputClassName(Boolean(usageErrors.endMonth))}
+                      />
+                    </Field>
+                    <Field htmlFor="skill-usage-duration" label="Duration (optional)" error={usageErrors.duration}>
+                      <input
+                        id="skill-usage-duration"
+                        value={usageDraft.duration}
+                        onChange={(event) =>
+                          setUsageDraft((current) => ({ ...current, duration: event.target.value }))
+                        }
+                        className={inputClassName(Boolean(usageErrors.duration))}
+                      />
+                    </Field>
+                    <Field htmlFor="skill-usage-recency" label="Recency (optional)" error={usageErrors.recency}>
+                      <input
+                        id="skill-usage-recency"
+                        value={usageDraft.recency}
+                        onChange={(event) =>
+                          setUsageDraft((current) => ({ ...current, recency: event.target.value }))
+                        }
+                        className={inputClassName(Boolean(usageErrors.recency))}
+                      />
+                    </Field>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </form>
+      </Drawer>
+    </div>
   );
 }

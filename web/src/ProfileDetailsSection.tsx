@@ -1,5 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
+import { RotateCcw } from "lucide-react";
+import { AlertBanner } from "./components/ui/AlertBanner.tsx";
+import { Badge } from "./components/ui/Badge.tsx";
+import { Button } from "./components/ui/Button.tsx";
+import { Field, inputClassName } from "./components/ui/Field.tsx";
+import { TogglePill } from "./components/ui/TogglePill.tsx";
 import {
   validateProfileDetailsDraft,
   type CareerProfile,
@@ -43,38 +49,10 @@ function joinDescribedBy(...ids: Array<string | undefined>): string | undefined 
   return present.length > 0 ? present.join(" ") : undefined;
 }
 
-const inclusionRows = [
-  {
-    key: "email",
-    label: "Contact email",
-    cvKey: "includeEmailOnCv",
-    letterKey: "includeEmailOnCoverLetter",
-  },
-  {
-    key: "phone",
-    label: "Phone",
-    cvKey: "includePhoneOnCv",
-    letterKey: "includePhoneOnCoverLetter",
-  },
-  {
-    key: "city",
-    label: "City",
-    cvKey: "includeCityOnCv",
-    letterKey: "includeCityOnCoverLetter",
-  },
-  {
-    key: "country",
-    label: "Country",
-    cvKey: "includeCountryOnCv",
-    letterKey: "includeCountryOnCoverLetter",
-  },
-  {
-    key: "streetAddress",
-    label: "Street address",
-    cvKey: "includeStreetAddressOnCv",
-    letterKey: "includeStreetAddressOnCoverLetter",
-  },
-] as const;
+function draftsEqual(a: ProfileDetailsDraft, b: ProfileDetailsDraft): boolean {
+  const keys = Object.keys(a) as Array<keyof ProfileDetailsDraft>;
+  return keys.every((key) => a[key] === b[key]);
+}
 
 export function ProfileDetailsSection({
   profile,
@@ -82,22 +60,32 @@ export function ProfileDetailsSection({
   onProfileSaved,
   onSessionExpired,
 }: ProfileDetailsSectionProps) {
-  const [draft, setDraft] = useState<ProfileDetailsDraft>(() => toDetailsDraft(profile));
+  const baseline = useMemo(() => toDetailsDraft(profile), [profile]);
+  const [draft, setDraft] = useState<ProfileDetailsDraft>(baseline);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ProfileDetailsField, string>>>({});
   const [saving, setSaving] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [statusError, setStatusError] = useState(false);
 
   useEffect(() => {
-    setDraft(toDetailsDraft(profile));
+    setDraft(baseline);
     setFieldErrors({});
-  }, [profile]);
+  }, [baseline]);
+
+  const isDirty = !draftsEqual(draft, baseline);
 
   function updateTextField(field: ProfileDetailsField, value: string) {
     setDraft((current) => ({ ...current, [field]: value }));
     if (fieldErrors[field]) {
       setFieldErrors((current) => ({ ...current, [field]: undefined }));
     }
+  }
+
+  function handleReset() {
+    setDraft(baseline);
+    setFieldErrors({});
+    setStatusMessage("");
+    setStatusError(false);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -113,7 +101,7 @@ export function ProfileDetailsSection({
     setFieldErrors({});
     setSaving(true);
     setStatusError(false);
-    setStatusMessage("Saving application details…");
+    setStatusMessage("");
 
     try {
       const result = await saveProfile(validation.value);
@@ -138,78 +126,134 @@ export function ProfileDetailsSection({
   }
 
   return (
-    <section
+    <form
       id="profile-details-section"
-      className="profile-section"
-      aria-labelledby="profile-details-heading"
+      className="space-y-5"
+      noValidate
+      onSubmit={(event) => void handleSubmit(event)}
     >
-      <div className="profile-section-header">
-        <div>
-          <h3 id="profile-details-heading">Application &amp; contact details</h3>
-          <p className="section-subtitle">
-            Choose your application name, summary, contact details, and what appears on CVs and cover letters.
+      {statusMessage !== "" && (
+        <AlertBanner variant={statusError ? "error" : "success"}>{statusMessage}</AlertBanner>
+      )}
+
+      {/* Identity & Summary Card */}
+      <section
+        aria-labelledby="profile-identity-heading"
+        className="rounded-xl border border-border-subtle bg-surface-card p-5 shadow-xs sm:p-6"
+      >
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 id="profile-identity-heading" className="text-base font-semibold text-ink-primary">
+              Identity &amp; summary
+            </h3>
+            <p className="mt-0.5 text-xs text-ink-secondary">
+              How your name and introduction appear at the top of tailored applications.
+            </p>
+          </div>
+          {isDirty && <Badge variant="warning">Unsaved changes</Badge>}
+        </div>
+
+        <div className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              htmlFor="profile-display-name"
+              label="Application name"
+              error={fieldErrors.displayName}
+              errorId="profile-display-name-error"
+            >
+              <input
+                id="profile-display-name"
+                name="displayName"
+                value={draft.displayName}
+                aria-invalid={fieldErrors.displayName ? "true" : undefined}
+                aria-describedby={fieldErrors.displayName ? "profile-display-name-error" : undefined}
+                onChange={(event) => updateTextField("displayName", event.target.value)}
+                className={inputClassName(Boolean(fieldErrors.displayName))}
+              />
+            </Field>
+
+            <Field
+              htmlFor="profile-headline"
+              label="Professional headline (optional)"
+              error={fieldErrors.headline}
+              errorId="profile-headline-error"
+            >
+              <input
+                id="profile-headline"
+                name="headline"
+                placeholder="e.g. Full-stack software engineer"
+                value={draft.headline}
+                aria-invalid={fieldErrors.headline ? "true" : undefined}
+                aria-describedby={fieldErrors.headline ? "profile-headline-error" : undefined}
+                onChange={(event) => updateTextField("headline", event.target.value)}
+                className={inputClassName(Boolean(fieldErrors.headline))}
+              />
+            </Field>
+          </div>
+
+          <Field
+            htmlFor="profile-introduction"
+            label="Short introduction (optional)"
+            error={fieldErrors.introduction}
+            errorId="profile-introduction-error"
+          >
+            <textarea
+              id="profile-introduction"
+              name="introduction"
+              rows={3}
+              value={draft.introduction}
+              aria-invalid={fieldErrors.introduction ? "true" : undefined}
+              aria-describedby={fieldErrors.introduction ? "profile-introduction-error" : undefined}
+              onChange={(event) => updateTextField("introduction", event.target.value)}
+              className={inputClassName(Boolean(fieldErrors.introduction), "resize-y")}
+            />
+          </Field>
+        </div>
+      </section>
+
+      {/* Contact & Location with Inline Inclusion Toggles */}
+      <section
+        aria-labelledby="profile-contact-heading"
+        className="rounded-xl border border-border-subtle bg-surface-card p-5 shadow-xs sm:p-6"
+      >
+        <div className="mb-4">
+          <h3 id="profile-contact-heading" className="text-base font-semibold text-ink-primary">
+            Contact &amp; location
+          </h3>
+          <p className="mt-0.5 text-xs text-ink-secondary">
+            Toggle which details appear on CVs and cover letters. City and country default on; street address defaults off.
           </p>
         </div>
-      </div>
 
-      <form className="profile-form" noValidate onSubmit={(event) => void handleSubmit(event)}>
-        <div className="field-grid">
-          <div className="field">
-            <label htmlFor="profile-display-name">Application name</label>
-            <input
-              id="profile-display-name"
-              name="displayName"
-              value={draft.displayName}
-              aria-invalid={fieldErrors.displayName ? "true" : undefined}
-              aria-describedby={fieldErrors.displayName ? "profile-display-name-error" : undefined}
-              onChange={(event) => updateTextField("displayName", event.target.value)}
-            />
-            {fieldErrors.displayName && (
-              <p id="profile-display-name-error" className="field-error" role="alert">
-                {fieldErrors.displayName}
-              </p>
-            )}
-          </div>
-
-          <div className="field">
-            <label htmlFor="profile-headline">Professional headline (optional)</label>
-            <input
-              id="profile-headline"
-              name="headline"
-              value={draft.headline}
-              aria-invalid={fieldErrors.headline ? "true" : undefined}
-              aria-describedby={fieldErrors.headline ? "profile-headline-error" : undefined}
-              onChange={(event) => updateTextField("headline", event.target.value)}
-            />
-            {fieldErrors.headline && (
-              <p id="profile-headline-error" className="field-error" role="alert">
-                {fieldErrors.headline}
-              </p>
-            )}
-          </div>
-        </div>
-
-        <div className="field">
-          <label htmlFor="profile-introduction">Short introduction (optional)</label>
-          <textarea
-            id="profile-introduction"
-            name="introduction"
-            rows={3}
-            value={draft.introduction}
-            aria-invalid={fieldErrors.introduction ? "true" : undefined}
-            aria-describedby={fieldErrors.introduction ? "profile-introduction-error" : undefined}
-            onChange={(event) => updateTextField("introduction", event.target.value)}
-          />
-          {fieldErrors.introduction && (
-            <p id="profile-introduction-error" className="field-error" role="alert">
-              {fieldErrors.introduction}
-            </p>
-          )}
-        </div>
-
-        <div className="field-grid">
-          <div className="field">
-            <label htmlFor="profile-contact-email">Application contact email (optional)</label>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field
+            htmlFor="profile-contact-email"
+            label="Application contact email"
+            hint="Used on documents only; kept separate from your sign-in email."
+            hintId="profile-contact-email-hint"
+            error={fieldErrors.contactEmail}
+            errorId="profile-contact-email-error"
+            headerRight={
+              <div className="flex items-center gap-1.5" role="group" aria-label="Contact email document visibility">
+                <TogglePill
+                  label="CV"
+                  checked={draft.includeEmailOnCv}
+                  ariaLabel="Include contact email on CV"
+                  onChange={(checked) =>
+                    setDraft((current) => ({ ...current, includeEmailOnCv: checked }))
+                  }
+                />
+                <TogglePill
+                  label="Cover letter"
+                  checked={draft.includeEmailOnCoverLetter}
+                  ariaLabel="Include contact email on cover letter"
+                  onChange={(checked) =>
+                    setDraft((current) => ({ ...current, includeEmailOnCoverLetter: checked }))
+                  }
+                />
+              </div>
+            }
+          >
             <input
               id="profile-contact-email"
               name="contactEmail"
@@ -222,19 +266,36 @@ export function ProfileDetailsSection({
                 fieldErrors.contactEmail ? "profile-contact-email-error" : undefined,
               )}
               onChange={(event) => updateTextField("contactEmail", event.target.value)}
+              className={inputClassName(Boolean(fieldErrors.contactEmail))}
             />
-            <p id="profile-contact-email-hint" className="field-hint">
-              Used on CVs and cover letters only; kept separate from your account sign-in email.
-            </p>
-            {fieldErrors.contactEmail && (
-              <p id="profile-contact-email-error" className="field-error" role="alert">
-                {fieldErrors.contactEmail}
-              </p>
-            )}
-          </div>
+          </Field>
 
-          <div className="field">
-            <label htmlFor="profile-phone">Phone number (optional)</label>
+          <Field
+            htmlFor="profile-phone"
+            label="Phone number"
+            error={fieldErrors.phone}
+            errorId="profile-phone-error"
+            headerRight={
+              <div className="flex items-center gap-1.5" role="group" aria-label="Phone document visibility">
+                <TogglePill
+                  label="CV"
+                  checked={draft.includePhoneOnCv}
+                  ariaLabel="Include phone on CV"
+                  onChange={(checked) =>
+                    setDraft((current) => ({ ...current, includePhoneOnCv: checked }))
+                  }
+                />
+                <TogglePill
+                  label="Cover letter"
+                  checked={draft.includePhoneOnCoverLetter}
+                  ariaLabel="Include phone on cover letter"
+                  onChange={(checked) =>
+                    setDraft((current) => ({ ...current, includePhoneOnCoverLetter: checked }))
+                  }
+                />
+              </div>
+            }
+          >
             <input
               id="profile-phone"
               name="phone"
@@ -244,16 +305,36 @@ export function ProfileDetailsSection({
               aria-invalid={fieldErrors.phone ? "true" : undefined}
               aria-describedby={fieldErrors.phone ? "profile-phone-error" : undefined}
               onChange={(event) => updateTextField("phone", event.target.value)}
+              className={inputClassName(Boolean(fieldErrors.phone))}
             />
-            {fieldErrors.phone && (
-              <p id="profile-phone-error" className="field-error" role="alert">
-                {fieldErrors.phone}
-              </p>
-            )}
-          </div>
+          </Field>
 
-          <div className="field">
-            <label htmlFor="profile-city">City (optional)</label>
+          <Field
+            htmlFor="profile-city"
+            label="City"
+            error={fieldErrors.city}
+            errorId="profile-city-error"
+            headerRight={
+              <div className="flex items-center gap-1.5" role="group" aria-label="City document visibility">
+                <TogglePill
+                  label="CV"
+                  checked={draft.includeCityOnCv}
+                  ariaLabel="Include city on CV"
+                  onChange={(checked) =>
+                    setDraft((current) => ({ ...current, includeCityOnCv: checked }))
+                  }
+                />
+                <TogglePill
+                  label="Cover letter"
+                  checked={draft.includeCityOnCoverLetter}
+                  ariaLabel="Include city on cover letter"
+                  onChange={(checked) =>
+                    setDraft((current) => ({ ...current, includeCityOnCoverLetter: checked }))
+                  }
+                />
+              </div>
+            }
+          >
             <input
               id="profile-city"
               name="city"
@@ -261,16 +342,36 @@ export function ProfileDetailsSection({
               aria-invalid={fieldErrors.city ? "true" : undefined}
               aria-describedby={fieldErrors.city ? "profile-city-error" : undefined}
               onChange={(event) => updateTextField("city", event.target.value)}
+              className={inputClassName(Boolean(fieldErrors.city))}
             />
-            {fieldErrors.city && (
-              <p id="profile-city-error" className="field-error" role="alert">
-                {fieldErrors.city}
-              </p>
-            )}
-          </div>
+          </Field>
 
-          <div className="field">
-            <label htmlFor="profile-country">Country (optional)</label>
+          <Field
+            htmlFor="profile-country"
+            label="Country"
+            error={fieldErrors.country}
+            errorId="profile-country-error"
+            headerRight={
+              <div className="flex items-center gap-1.5" role="group" aria-label="Country document visibility">
+                <TogglePill
+                  label="CV"
+                  checked={draft.includeCountryOnCv}
+                  ariaLabel="Include country on CV"
+                  onChange={(checked) =>
+                    setDraft((current) => ({ ...current, includeCountryOnCv: checked }))
+                  }
+                />
+                <TogglePill
+                  label="Cover letter"
+                  checked={draft.includeCountryOnCoverLetter}
+                  ariaLabel="Include country on cover letter"
+                  onChange={(checked) =>
+                    setDraft((current) => ({ ...current, includeCountryOnCoverLetter: checked }))
+                  }
+                />
+              </div>
+            }
+          >
             <input
               id="profile-country"
               name="country"
@@ -278,98 +379,77 @@ export function ProfileDetailsSection({
               aria-invalid={fieldErrors.country ? "true" : undefined}
               aria-describedby={fieldErrors.country ? "profile-country-error" : undefined}
               onChange={(event) => updateTextField("country", event.target.value)}
+              className={inputClassName(Boolean(fieldErrors.country))}
             />
-            {fieldErrors.country && (
-              <p id="profile-country-error" className="field-error" role="alert">
-                {fieldErrors.country}
-              </p>
-            )}
-          </div>
-        </div>
+          </Field>
 
-        <div className="field">
-          <label htmlFor="profile-street-address">Street address (optional)</label>
-          <input
-            id="profile-street-address"
-            name="streetAddress"
-            value={draft.streetAddress}
-            aria-invalid={fieldErrors.streetAddress ? "true" : undefined}
-            aria-describedby={fieldErrors.streetAddress ? "profile-street-address-error" : undefined}
-            onChange={(event) => updateTextField("streetAddress", event.target.value)}
-          />
-          {fieldErrors.streetAddress && (
-            <p id="profile-street-address-error" className="field-error" role="alert">
-              {fieldErrors.streetAddress}
-            </p>
+          <Field
+            htmlFor="profile-street-address"
+            label="Street address"
+            className="sm:col-span-2"
+            error={fieldErrors.streetAddress}
+            errorId="profile-street-address-error"
+            headerRight={
+              <div className="flex items-center gap-1.5" role="group" aria-label="Street address document visibility">
+                <TogglePill
+                  label="CV"
+                  checked={draft.includeStreetAddressOnCv}
+                  ariaLabel="Include street address on CV"
+                  onChange={(checked) =>
+                    setDraft((current) => ({ ...current, includeStreetAddressOnCv: checked }))
+                  }
+                />
+                <TogglePill
+                  label="Cover letter"
+                  checked={draft.includeStreetAddressOnCoverLetter}
+                  ariaLabel="Include street address on cover letter"
+                  onChange={(checked) =>
+                    setDraft((current) => ({
+                      ...current,
+                      includeStreetAddressOnCoverLetter: checked,
+                    }))
+                  }
+                />
+              </div>
+            }
+          >
+            <input
+              id="profile-street-address"
+              name="streetAddress"
+              value={draft.streetAddress}
+              aria-invalid={fieldErrors.streetAddress ? "true" : undefined}
+              aria-describedby={fieldErrors.streetAddress ? "profile-street-address-error" : undefined}
+              onChange={(event) => updateTextField("streetAddress", event.target.value)}
+              className={inputClassName(Boolean(fieldErrors.streetAddress))}
+            />
+          </Field>
+        </div>
+      </section>
+
+      {/* Save bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface-card px-5 py-3.5 shadow-xs">
+        <div className="flex items-center gap-2 text-xs text-ink-secondary">
+          {isDirty ? (
+            <>
+              <span className="h-2 w-2 rounded-full bg-warning" aria-hidden="true" />
+              <span>You have unsaved changes.</span>
+            </>
+          ) : (
+            <span>All application details are up to date.</span>
           )}
         </div>
-
-        <fieldset className="toggle-fieldset">
-          <legend>Include on generated documents</legend>
-          <p className="field-hint">
-            City and country are included by default; street address is excluded unless selected.
-          </p>
-          <table className="toggle-table">
-            <thead>
-              <tr>
-                <th scope="col">Detail</th>
-                <th scope="col">Include on CV</th>
-                <th scope="col">Include on cover letter</th>
-              </tr>
-            </thead>
-            <tbody>
-              {inclusionRows.map((row) => (
-                <tr key={row.key}>
-                  <th scope="row">{row.label}</th>
-                  <td>
-                    <label className="checkbox-cell">
-                      <input
-                        type="checkbox"
-                        checked={draft[row.cvKey]}
-                        onChange={(event) =>
-                          setDraft((current) => ({
-                            ...current,
-                            [row.cvKey]: event.target.checked,
-                          }))
-                        }
-                      />
-                      <span>CV</span>
-                    </label>
-                  </td>
-                  <td>
-                    <label className="checkbox-cell">
-                      <input
-                        type="checkbox"
-                        checked={draft[row.letterKey]}
-                        onChange={(event) =>
-                          setDraft((current) => ({
-                            ...current,
-                            [row.letterKey]: event.target.checked,
-                          }))
-                        }
-                      />
-                      <span>Cover letter</span>
-                    </label>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </fieldset>
-
-        <div className="form-actions">
-          <button type="submit" className="primary-button" disabled={saving || busy}>
+        <div className="flex items-center gap-2">
+          {isDirty && (
+            <Button variant="ghost" size="sm" disabled={saving || busy} onClick={handleReset}>
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              Reset
+            </Button>
+          )}
+          <Button type="submit" variant="primary" loading={saving} disabled={busy}>
             {saving ? "Saving…" : "Save application details"}
-          </button>
-          <p
-            role="status"
-            aria-live="polite"
-            className={statusError ? "status-message status-error" : "status-message"}
-          >
-            {statusMessage}
-          </p>
+          </Button>
         </div>
-      </form>
-    </section>
+      </div>
+    </form>
   );
 }
