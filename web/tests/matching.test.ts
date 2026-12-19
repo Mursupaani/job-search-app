@@ -774,6 +774,7 @@ test("getInterviewQuestions includes section intros, separates Weights & thresho
 test("shouldAdvanceInterviewOnEnter advances safely while ignoring textarea, select, buttons, review, and modifiers", () => {
   const baseCheck: EnterKeyAdvanceCheck = {
     key: "Enter",
+    repeat: false,
     shiftKey: false,
     ctrlKey: false,
     altKey: false,
@@ -824,6 +825,7 @@ test("shouldAdvanceInterviewOnEnter advances safely while ignoring textarea, sel
 
   // Ignored states & keys
   assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, key: "Space" }), false);
+  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, repeat: true }), false);
   assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, shiftKey: true }), false);
   assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, ctrlKey: true }), false);
   assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, metaKey: true }), false);

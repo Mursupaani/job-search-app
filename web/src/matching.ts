@@ -1279,6 +1279,7 @@ export const WEIGHT_HELP: Record<WeightHelpKey, WeightHelpContent> = {
 
 export interface EnterKeyAdvanceCheck {
   key: string;
+  repeat: boolean;
   shiftKey: boolean;
   ctrlKey: boolean;
   altKey: boolean;
@@ -1299,6 +1300,7 @@ export interface EnterKeyAdvanceCheck {
 export function shouldAdvanceInterviewOnEnter(check: EnterKeyAdvanceCheck): boolean {
   if (
     check.key !== "Enter" ||
+    check.repeat ||
     check.shiftKey ||
     check.ctrlKey ||
     check.altKey ||

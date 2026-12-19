@@ -9,8 +9,8 @@ export interface InfoPopoverProps {
 
 const alignClasses: Record<NonNullable<InfoPopoverProps["align"]>, string> = {
   left: "left-0",
-  right: "right-0",
-  center: "left-1/2 -translate-x-1/2",
+  right: "left-0 md:left-auto md:right-0",
+  center: "left-0 sm:left-1/2 sm:-translate-x-1/2",
 };
 
 /** Accessible strict-CSP info popover triggered by hover, click, or keyboard focus. */
@@ -102,7 +102,7 @@ export function InfoPopover({
           role="region"
           aria-label={`${label} explanation`}
           className={[
-            "absolute bottom-full z-30 w-64 pb-2 sm:w-72",
+            "absolute bottom-full z-30 w-64 max-w-[calc(100vw-2rem)] pb-2 sm:w-72",
             alignClasses[align],
           ].join(" ")}
         >

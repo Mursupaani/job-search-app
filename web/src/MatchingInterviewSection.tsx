@@ -437,6 +437,7 @@ export function MatchingInterviewSection({
 
       const shouldAdvance = shouldAdvanceInterviewOnEnter({
         key: event.key,
+        repeat: event.repeat,
         shiftKey: event.shiftKey,
         ctrlKey: event.ctrlKey,
         altKey: event.altKey,
@@ -2067,7 +2068,7 @@ export function MatchingInterviewSection({
           )}
         </div>
 
-        {renderQuestionBody()}
+        <div key={currentQuestion.id}>{renderQuestionBody()}</div>
       </section>
 
       {statusMessage !== "" && (
