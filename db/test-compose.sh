@@ -65,7 +65,7 @@ compose exec -T app sh -ec '
             exit 1
         fi
     done
-    for required_path in src/app-server.ts src/db.ts web-dist/index.html; do
+    for required_path in src/app-server.ts src/career-profile.ts src/db.ts src/matching-scoring.ts src/matching.ts web-dist/index.html; do
         if test ! -e "$required_path"; then
             echo "Required product path missing from app container: $required_path" >&2
             exit 1
@@ -163,6 +163,19 @@ if [[ "$created_body" != *'Fictional Compose persistence check'* ]]; then
     exit 1
 fi
 
+matching_put_status=$(curl --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    --cookie "$tmp_dir/cookies.txt" \
+    --output /dev/null --write-out '%{http_code}' \
+    --request PUT \
+    -H 'Origin: https://127.0.0.1:3000' \
+    -H 'Content-Type: application/json' \
+    -d '{"skillsMinimum":0.75}' \
+    https://127.0.0.1:3000/api/matching/settings)
+if [[ "$matching_put_status" != "200" ]]; then
+    echo "Expected 200 saving matching settings, got $matching_put_status" >&2
+    exit 1
+fi
+
 compose down
 if ! compose up --wait --wait-timeout 90; then
     compose logs >&2 || true
@@ -204,5 +217,13 @@ reopened_profile=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert-aft
     https://127.0.0.1:3000/api/profile)
 if [[ "$reopened_profile" != *'"displayName":"Aino Example"'* ]] || [[ "$reopened_profile" != *'"Seed Inventory Tracker"'* ]]; then
     echo "Expected seeded fictional profile to persist across restart." >&2
+    exit 1
+fi
+
+reopened_matching=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+    --cookie "$tmp_dir/cookies.txt" \
+    https://127.0.0.1:3000/api/matching)
+if [[ "$reopened_matching" != *'"skillsMinimum":0.75'* ]]; then
+    echo "Expected saved matching settings to persist across restart, got: $reopened_matching" >&2
     exit 1
 fi

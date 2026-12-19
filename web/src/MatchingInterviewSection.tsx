@@ -11,6 +11,7 @@ import {
   buildInterviewSuggestions,
   buildPreferenceDiffRows,
   buildSettingsDiffRows,
+  findConflictingSuggestedPreference,
   formatDecimalValue,
   formatWeightConflictMessage,
   getStepsForScope,
@@ -239,6 +240,7 @@ export function MatchingInterviewSection({
     Set<MatchingSettingsEditableField>
   >(new Set());
   const [editedPreferences, setEditedPreferences] = useState<SuggestedPreferenceItem[]>([]);
+  const [prefMultiplierInputs, setPrefMultiplierInputs] = useState<Record<string, string>>({});
   const [selectedPreferenceKeys, setSelectedPreferenceKeys] = useState<Set<string>>(new Set());
   const [settingTextInputs, setSettingTextInputs] = useState<Record<string, string>>({});
 
@@ -268,6 +270,11 @@ export function MatchingInterviewSection({
     setSettingTextInputs(textMap);
 
     setEditedPreferences(generated.suggestedPreferences);
+    const multMap: Record<string, string> = {};
+    for (const p of generated.suggestedPreferences) {
+      multMap[p.key] = formatDecimalValue(p.input.multiplier);
+    }
+    setPrefMultiplierInputs(multMap);
     setSelectedPreferenceKeys(new Set(generated.suggestedPreferences.map((p) => p.key)));
     setWeightConflicts([]);
     setStatusMessage("");
@@ -449,6 +456,45 @@ export function MatchingInterviewSection({
     );
   }
 
+  function updateSuggestedPrefMultiplier(key: string, raw: string) {
+    setPrefMultiplierInputs((current) => ({ ...current, [key]: raw }));
+    const parsed = parseDecimalInput(raw, {
+      min: 0,
+      max: 1000,
+      fieldLabel: "Multiplier",
+    });
+    if (parsed.ok) {
+      setEditedPreferences((current) =>
+        current.map((item) =>
+          item.key === key
+            ? { ...item, input: { ...item.input, multiplier: parsed.value } }
+            : item,
+        ),
+      );
+    }
+  }
+
+  function applyMaxAllowedMultiplier(conflict: WeightConflict) {
+    const match = findConflictingSuggestedPreference(editedPreferences, conflict);
+    if (!match) return;
+    const formatted = formatDecimalValue(conflict.maxAllowedMultiplier);
+    setPrefMultiplierInputs((current) => ({ ...current, [match.key]: formatted }));
+    setEditedPreferences((current) =>
+      current.map((item) =>
+        item.key === match.key
+          ? { ...item, input: { ...item.input, multiplier: conflict.maxAllowedMultiplier } }
+          : item,
+      ),
+    );
+    setSelectedPreferenceKeys((current) => {
+      if (current.has(match.key)) return current;
+      const next = new Set(current);
+      next.add(match.key);
+      return next;
+    });
+    setWeightConflicts((current) => current.filter((item) => item !== conflict));
+  }
+
   async function handleConfirmAndSave() {
     // Validate selected numeric setting inputs before sending.
     const nextSettings: Partial<MatchingSettingsInput> = { ...editedSettings };
@@ -470,11 +516,35 @@ export function MatchingInterviewSection({
       (nextSettings as Record<string, unknown>)[field] = parsed.value;
     }
 
+    // Validate selected preference multipliers before sending.
+    const nextPreferences: SuggestedPreferenceItem[] = [];
+    for (const item of editedPreferences) {
+      if (!selectedPreferenceKeys.has(item.key)) {
+        nextPreferences.push(item);
+        continue;
+      }
+      const raw = prefMultiplierInputs[item.key] ?? formatDecimalValue(item.input.multiplier);
+      const parsed = parseDecimalInput(raw, {
+        min: 0,
+        max: 1000,
+        fieldLabel: `Multiplier for ${item.input.label}`,
+      });
+      if (!parsed.ok) {
+        setStatusError(true);
+        setStatusMessage(parsed.error);
+        return;
+      }
+      nextPreferences.push({
+        ...item,
+        input: { ...item.input, multiplier: parsed.value },
+      });
+    }
+
     const payload = buildConfirmPayload(
       selectedSettingFields,
       nextSettings,
       selectedPreferenceKeys,
-      editedPreferences,
+      nextPreferences,
     );
 
     setConfirming(true);
@@ -1250,6 +1320,24 @@ export function MatchingInterviewSection({
                                 ))}
                                 <option value="unsure">I&apos;m not sure yet</option>
                               </select>
+                              <label className="field">
+                                <span className="field-hint">Multiplier (0–1000)</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="1000"
+                                  step="0.1"
+                                  aria-label={`Multiplier for ${row.label}`}
+                                  value={
+                                    prefMultiplierInputs[row.key] ??
+                                    formatDecimalValue(row.item.input.multiplier)
+                                  }
+                                  disabled={disabled}
+                                  onChange={(event) =>
+                                    updateSuggestedPrefMultiplier(row.key, event.target.value)
+                                  }
+                                />
+                              </label>
                               <span className="field-hint">{row.suggestedSummary}</span>
                               {missingNumericBounds && (
                                 <span className="field-hint">
@@ -1275,11 +1363,25 @@ export function MatchingInterviewSection({
             <div className="conflict-alert-box" role="alert">
               <h5>Pool weight rule conflict (409)</h5>
               <ul className="conflict-list">
-                {weightConflicts.map((c, idx) => (
-                  <li key={`${c.pool}-${c.direction}-${idx}`}>
-                    {formatWeightConflictMessage(c)}
-                  </li>
-                ))}
+                {weightConflicts.map((c, idx) => {
+                  const hasEditableMatch =
+                    findConflictingSuggestedPreference(editedPreferences, c) !== undefined;
+                  return (
+                    <li key={`${c.pool}-${c.direction}-${idx}`}>
+                      <p>{formatWeightConflictMessage(c)}</p>
+                      {hasEditableMatch && (
+                        <button
+                          type="button"
+                          className="secondary-button small-button"
+                          disabled={disabled}
+                          onClick={() => applyMaxAllowedMultiplier(c)}
+                        >
+                          Use max allowed multiplier ({formatDecimalValue(c.maxAllowedMultiplier)})
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           )}

@@ -10,6 +10,7 @@ import {
   createDefaultMatchingSettings,
   createDefaultPreferenceDraft,
   createInitialInterviewAnswers,
+  findConflictingSuggestedPreference,
   fitPresetToMinimum,
   formatWeightConflictMessage,
   formatWeightConflictsSummary,
@@ -564,4 +565,80 @@ test("buildInterviewSuggestions preserves valid numeric_range bounds on unsure/0
   assert.equal(fallbackSalary.input.status, "unsure");
   assert.equal(fallbackSalary.input.targetValue, 4000);
   assert.equal(fallbackSalary.input.zeroScoreValue, 3000);
+});
+
+test("findConflictingSuggestedPreference matches existing IDs and rolled-back new preference IDs", () => {
+  const existingItem = {
+    key: "existing_pref",
+    existingId: 10,
+    reason: "existing",
+    input: {
+      pool: "role" as const,
+      label: "Updated mentorship label",
+      criterionKey: null,
+      status: "decided" as const,
+      preferenceValue: 0.5 as const,
+      multiplier: 3,
+      valueType: "qualitative" as const,
+      targetValue: null,
+      zeroScoreValue: null,
+      numericUnit: null,
+      categoryRatings: null,
+      notes: null,
+      sortOrder: 0,
+      source: "interview" as const,
+    },
+  };
+  const newItem = {
+    key: "new_pref",
+    existingId: null,
+    reason: "new",
+    input: {
+      pool: "day_to_day" as const,
+      label: "Pair programming",
+      criterionKey: null,
+      status: "decided" as const,
+      preferenceValue: 0.5 as const,
+      multiplier: 3,
+      valueType: "qualitative" as const,
+      targetValue: null,
+      zeroScoreValue: null,
+      numericUnit: null,
+      categoryRatings: null,
+      notes: null,
+      sortOrder: 0,
+      source: "interview" as const,
+    },
+  };
+  const suggestions = [existingItem, newItem];
+
+  // 1. Existing preference matched by existingId even when label changed
+  const existingConflict: WeightConflict = {
+    pool: "role",
+    direction: "positive",
+    mildPreference: { id: 10, label: "Old label", multiplier: 3 },
+    strongPreference: { id: 5, label: "Autonomy", multiplier: 1 },
+    maxAllowedMultiplier: 2,
+  };
+  assert.equal(findConflictingSuggestedPreference(suggestions, existingConflict)?.key, "existing_pref");
+
+  // 2. New preference matched by (pool, case-insensitive label) when server returned a rolled-back sequence ID
+  const newConflictWithTempId: WeightConflict = {
+    pool: "day_to_day",
+    direction: "positive",
+    mildPreference: { id: 42, label: "  pair programming ", multiplier: 3 },
+    strongPreference: { id: 7, label: "Backend APIs", multiplier: 1 },
+    maxAllowedMultiplier: 2,
+  };
+  assert.equal(findConflictingSuggestedPreference(suggestions, newConflictWithTempId)?.key, "new_pref");
+
+  // 3. Unmatched conflict returns undefined
+  const unmatchedConflict: WeightConflict = {
+    pool: "industry",
+    direction: "negative",
+    mildPreference: { id: 99, label: "Crypto", multiplier: 3 },
+    strongPreference: { id: 8, label: "Gambling", multiplier: 1 },
+    maxAllowedMultiplier: 2,
+  };
+  assert.equal(findConflictingSuggestedPreference(suggestions, unmatchedConflict), undefined);
 });

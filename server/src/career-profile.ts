@@ -13,6 +13,7 @@ import { isSameOriginRequest, readSessionToken, runWithSession } from "./local-s
 const singleLineControlPattern = /[\u0000-\u001F\u007F]/;
 const multiLineControlPattern = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const maxLinkSortOrder = 1_000_000;
 
 interface ProfileRow {
   display_name: string;
@@ -321,7 +322,7 @@ function parseOptionalNonNegativeInt(
     return { ok: true, value: null };
   }
   const value = record[field];
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > maxPgInt) {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > maxLinkSortOrder) {
     return { ok: false, error: `Invalid ${field}` };
   }
   return { ok: true, value };

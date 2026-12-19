@@ -997,6 +997,30 @@ export function formatWeightConflictsSummary(conflicts: readonly WeightConflict[
   return conflicts.map(formatWeightConflictMessage).join(" ");
 }
 
+/**
+ * Matches a 409 pool weight conflict's mildPreference to an editable interview suggestion.
+ * Checks existingId first, then falls back to (pool, case-insensitive label) for new
+ * preferences because PostgreSQL assigns a rolled-back sequence ID during confirm validation.
+ */
+export function findConflictingSuggestedPreference(
+  suggestedPreferences: readonly SuggestedPreferenceItem[],
+  conflict: WeightConflict,
+): SuggestedPreferenceItem | undefined {
+  if (conflict.mildPreference.id !== null) {
+    const byId = suggestedPreferences.find((item) => item.existingId === conflict.mildPreference.id);
+    if (byId) {
+      return byId;
+    }
+  }
+  const normalizedLabel = conflict.mildPreference.label.trim().toLowerCase();
+  return suggestedPreferences.find(
+    (item) =>
+      item.existingId === null &&
+      item.input.pool === conflict.pool &&
+      item.input.label.trim().toLowerCase() === normalizedLabel,
+  );
+}
+
 export type InterviewStepId = "skills" | "interests" | "practical_fit" | "review";
 export type InterviewScaleAnswer = "unanswered" | "unsure" | "1" | "0.5" | "0" | "-0.5" | "-1";
 export type InterviewPresetAnswer = FitPresetKey | "unsure";

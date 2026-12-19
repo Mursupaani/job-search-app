@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createPosting, getPosting, listPostings } from "../src/api.ts";
+import { createPosting, getPosting, listPostings, signIn } from "../src/api.ts";
 import {
   formatPostingPreview,
   isSavedPosting,
@@ -141,6 +141,29 @@ test("isSavedPosting validates API posting records", () => {
   ]) {
     assert.equal(isSavedPosting(invalid), false);
   }
+});
+
+test("signIn handles 204, 401, and 503 busy responses", async () => {
+  assert.equal(
+    await signIn("fictional-user", "secret", async () => new Response(null, { status: 204 })),
+    "signed-in",
+  );
+  assert.equal(
+    await signIn("fictional-user", "wrong", async () => new Response(null, { status: 401 })),
+    "invalid-credentials",
+  );
+  assert.equal(
+    await signIn(
+      "fictional-user",
+      "secret",
+      async () =>
+        new Response(JSON.stringify({ error: "Sign-in is temporarily busy." }), {
+          status: 503,
+          headers: { "Content-Type": "application/json", "Retry-After": "1" },
+        }),
+    ),
+    "busy",
+  );
 });
 
 test("createPosting sends same-origin JSON and handles 201, 400, 413, and 401 responses", async () => {

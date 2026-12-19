@@ -1,7 +1,7 @@
 import { isSavedPosting, type SavedPosting } from "./postings.ts";
 
 export type SessionState = "authenticated" | "unauthenticated";
-export type SignInResult = "signed-in" | "invalid-credentials";
+export type SignInResult = "signed-in" | "invalid-credentials" | "busy";
 
 export type CreatePostingResult =
   | { status: "created"; posting: SavedPosting }
@@ -61,8 +61,9 @@ export async function checkSession(): Promise<SessionState> {
 export async function signIn(
   identifier: string,
   password: string,
+  fetchFn: typeof fetch = fetch,
 ): Promise<SignInResult> {
-  const response = await fetch("/auth/sign-in", {
+  const response = await fetchFn("/auth/sign-in", {
     method: "POST",
     mode: "same-origin",
     redirect: "error",
@@ -74,6 +75,9 @@ export async function signIn(
   }
   if (response.status === 401) {
     return "invalid-credentials";
+  }
+  if (response.status === 503) {
+    return "busy";
   }
   throw new Error(`Unexpected sign-in status: ${response.status}`);
 }

@@ -179,7 +179,8 @@ test("evaluatePostingMatch computes exact skills scores, rounding, recalculation
   assert.equal(res1Updated.outcome, "match");
 
   // Recalculation example 2 (docs/matching.md):
-  // Skills score 0.7000; raising minimum from 0.65 to 0.75 changes match -> needs_review with same score 0.7.
+  // Skills score 0.7000; raising minimum from 0.65 to 0.75 changes match -> needs_review with same score 0.7
+  // when another applicable category passes (single-category shortfall).
   const skills07 = [
     { name: "TypeScript", importance: "essential" as const, match: "full" as const }, // 2.0
     { name: "SQL", importance: "essential" as const, match: "full" as const },        // 2.0
@@ -187,22 +188,45 @@ test("evaluatePostingMatch computes exact skills scores, rounding, recalculation
     { name: "Node", importance: "essential" as const, match: "partial" as const },    // 1.0 (out of 2.0)
     { name: "Rust", importance: "essential" as const, match: "gap" as const },        // 0.0 (out of 2.0)
   ]; // total = 7.0 / 10.0 = 0.7
+  const passingInterestPref = makePref({
+    id: 1,
+    pool: "role",
+    label: "Backend APIs",
+    preferenceValue: 1,
+  });
   const res2Before = evaluatePostingMatch(
     { ...settings, skillsMinimum: 0.65 },
-    [],
-    { skills: skills07 },
+    [passingInterestPref],
+    {
+      skills: skills07,
+      preferenceRatings: [{ preferenceId: 1, fit: "clear_fit" }],
+    },
   );
   assert.equal(res2Before.skills.value, 0.7);
   assert.equal(res2Before.outcome, "match");
 
   const res2After = evaluatePostingMatch(
     { ...settings, skillsMinimum: 0.75 },
-    [],
-    { skills: skills07 },
+    [passingInterestPref],
+    {
+      skills: skills07,
+      preferenceRatings: [{ preferenceId: 1, fit: "clear_fit" }],
+    },
   );
   assert.equal(res2After.skills.value, 0.7);
   assert.equal(res2After.skills.status, "fail");
-  assert.equal(res2After.outcome, "below_minimums");
+  assert.equal(res2After.outcome, "needs_review");
+  assert.ok(res2After.reviewReasons.includes("single_category_shortfall"));
+
+  // With only skills applicable (no other passing category), failing skillsMinimum is below_minimums.
+  const res2SoloFail = evaluatePostingMatch(
+    { ...settings, skillsMinimum: 0.75 },
+    [],
+    { skills: skills07 },
+  );
+  assert.equal(res2SoloFail.skills.value, 0.7);
+  assert.equal(res2SoloFail.skills.status, "fail");
+  assert.equal(res2SoloFail.outcome, "below_minimums");
 
   // Exact unrounded comparison: 139.99 / (139.99 + 60.01) = 13999 / 20000 = 0.69995,
   // which rounds half-away-from-zero to 0.7000 for display, yet MUST fail minimum 0.7.
@@ -607,4 +631,102 @@ test("evaluatePostingMatch applies high-interest exception and multi-failure qua
   assert.equal(twoFails.interests.status, "fail");
   assert.equal(twoFails.practicalFit.status, "pass");
   assert.equal(twoFails.outcome, "below_minimums");
+});
+
+test("evaluatePostingMatch handles fail + uncertain combinations monotonically", () => {
+  const settings: MatchingSettings = { ...DEFAULT_MATCHING_SETTINGS };
+  const interestPref = makePref({ id: 50, pool: "role", label: "Product engineering", preferenceValue: 1 });
+  const interestPref2 = makePref({ id: 51, pool: "role", label: "Mentorship", preferenceValue: 1 });
+  const practicalPref = makePref({
+    id: 52,
+    pool: "core_practical",
+    label: "Salary",
+    criterionKey: "salary",
+    preferenceValue: 1,
+    valueType: "numeric_range",
+    targetValue: 5000,
+    zeroScoreValue: 3000,
+  });
+
+  // 1. skills=uncertain (0 skills), interests=pass, practical=fail => needs_review
+  const s1 = evaluatePostingMatch(settings, [interestPref, practicalPref], {
+    skills: [],
+    preferenceRatings: [
+      { preferenceId: 50, fit: "clear_fit" },
+      { criterionKey: "salary", numericValue: 3500 },
+    ],
+  });
+  assert.equal(s1.skills.status, "uncertain");
+  assert.equal(s1.interests.status, "pass");
+  assert.equal(s1.practicalFit.status, "fail");
+  assert.equal(s1.outcome, "needs_review");
+  assert.ok(s1.reviewReasons.includes("skills_unknown"));
+  assert.ok(s1.reviewReasons.includes("uncertainty_could_change_qualification"));
+
+  // 2. skills=pass, interests=uncertain (straddling min), practical=fail => needs_review
+  const s2 = evaluatePostingMatch(settings, [interestPref, interestPref2, practicalPref], {
+    skills: [{ name: "TS", importance: "essential", match: "full" }],
+    preferenceRatings: [
+      { preferenceId: 50, fit: "clear_fit" },
+      { preferenceId: 51, fit: "unknown" },
+      { criterionKey: "salary", numericValue: 3500 },
+    ],
+  });
+  assert.equal(s2.skills.status, "pass");
+  assert.equal(s2.interests.status, "uncertain");
+  assert.equal(s2.practicalFit.status, "fail");
+  assert.equal(s2.outcome, "needs_review");
+  assert.ok(s2.reviewReasons.includes("uncertainty_could_change_qualification"));
+
+  // 3. skills=fail, interests=uncertain (straddling min), practical=fail => needs_review (high-interest exception possible)
+  const s3 = evaluatePostingMatch(settings, [interestPref, interestPref2, practicalPref], {
+    skills: [{ name: "TS", importance: "essential", match: "gap" }],
+    preferenceRatings: [
+      { preferenceId: 50, fit: "clear_fit" },
+      { preferenceId: 51, fit: "unknown" },
+      { criterionKey: "salary", numericValue: 3500 },
+    ],
+  });
+  assert.equal(s3.skills.status, "fail");
+  assert.equal(s3.interests.status, "uncertain");
+  assert.equal(s3.practicalFit.status, "fail");
+  assert.equal(s3.outcome, "needs_review");
+  assert.ok(s3.reviewReasons.includes("uncertainty_could_change_qualification"));
+
+  // 4. skills=fail, interests=fail, practical=uncertain => below_minimums
+  const s4 = evaluatePostingMatch(settings, [interestPref, practicalPref], {
+    skills: [{ name: "TS", importance: "essential", match: "gap" }],
+    preferenceRatings: [
+      { preferenceId: 50, fit: "mismatch" },
+      { criterionKey: "salary", numericRange: { low: 3500, high: 4800 } },
+    ],
+  });
+  assert.equal(s4.skills.status, "fail");
+  assert.equal(s4.interests.status, "fail");
+  assert.equal(s4.practicalFit.status, "uncertain");
+  assert.equal(s4.outcome, "below_minimums");
+
+  // 5. skills=uncertain, interests=fail, practical=fail => below_minimums
+  const s5 = evaluatePostingMatch(settings, [interestPref, practicalPref], {
+    skills: [],
+    preferenceRatings: [
+      { preferenceId: 50, fit: "mismatch" },
+      { criterionKey: "salary", numericValue: 3500 },
+    ],
+  });
+  assert.equal(s5.skills.status, "uncertain");
+  assert.equal(s5.interests.status, "fail");
+  assert.equal(s5.practicalFit.status, "fail");
+  assert.equal(s5.outcome, "below_minimums");
+
+  // 6. failCount=1, passCount=0, uncertainCount=1 (skills=fail, interests=not_applicable, practical=uncertain) => needs_review
+  const s6 = evaluatePostingMatch(settings, [practicalPref], {
+    skills: [{ name: "TS", importance: "essential", match: "gap" }],
+    preferenceRatings: [{ criterionKey: "salary", numericRange: { low: 3500, high: 4800 } }],
+  });
+  assert.equal(s6.skills.status, "fail");
+  assert.equal(s6.interests.status, "not_applicable");
+  assert.equal(s6.practicalFit.status, "uncertain");
+  assert.equal(s6.outcome, "needs_review");
+  assert.ok(s6.reviewReasons.includes("uncertainty_could_change_qualification"));
 });
