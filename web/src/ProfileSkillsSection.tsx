@@ -698,7 +698,7 @@ export function ProfileSkillsSection({
                     <label
                       key={fact.id}
                       className={[
-                        "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-1",
+                        "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-1 focus-within:ring-offset-surface-card",
                         checked
                           ? "border-accent-border bg-accent-soft text-accent-ink"
                           : "border-border-strong bg-surface-card text-ink-secondary hover:text-ink-primary",

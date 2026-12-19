@@ -24,6 +24,11 @@ export function Drawer({
 }: DrawerProps) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) {
@@ -38,7 +43,7 @@ export function Drawer({
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         event.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     }
 
@@ -48,7 +53,7 @@ export function Drawer({
       window.removeEventListener("keydown", handleKeyDown);
       previousActive?.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) {
     return null;
