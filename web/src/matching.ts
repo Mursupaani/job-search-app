@@ -1291,6 +1291,7 @@ export interface EnterKeyAdvanceCheck {
   targetTagName: string | null;
   targetRole: string | null;
   targetInputType: string | null;
+  isOpenSelect: boolean;
   isContentEditable: boolean;
   insideActionElement: boolean;
   insideInterviewOrBody: boolean;
@@ -1317,7 +1318,10 @@ export function shouldAdvanceInterviewOnEnter(check: EnterKeyAdvanceCheck): bool
   }
 
   const tag = check.targetTagName?.toUpperCase() ?? "";
-  if (tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON" || tag === "A") {
+  if (tag === "TEXTAREA" || tag === "BUTTON" || tag === "A") {
+    return false;
+  }
+  if (tag === "SELECT" && check.isOpenSelect) {
     return false;
   }
 

@@ -424,16 +424,28 @@ export function MatchingInterviewSection({
       const target = event.target instanceof Element ? event.target : null;
       const inputType =
         target instanceof HTMLInputElement ? target.type : null;
+      let isOpenSelect = false;
+      if (target instanceof HTMLSelectElement) {
+        isOpenSelect = target.multiple || target.size > 1;
+        if (!isOpenSelect) {
+          try {
+            isOpenSelect = target.matches(":open");
+          } catch {
+            isOpenSelect = false;
+          }
+        }
+      }
       const isContentEditable =
         target instanceof HTMLElement ? target.isContentEditable : false;
       const insideActionElement =
         target !== null &&
         target.closest("button, a[href], [role='button'], [role='link']") !== null;
+      const container = interviewContainerRef.current;
       const insideInterviewOrBody =
         target === null ||
         target === document.body ||
         target === document.documentElement ||
-        Boolean(interviewContainerRef.current?.contains(target));
+        Boolean(container && (container.contains(target) || target.contains(container)));
 
       const shouldAdvance = shouldAdvanceInterviewOnEnter({
         key: event.key,
@@ -449,6 +461,7 @@ export function MatchingInterviewSection({
         targetTagName: target?.tagName ?? null,
         targetRole: target?.getAttribute("role") ?? null,
         targetInputType: inputType,
+        isOpenSelect,
         isContentEditable,
         insideActionElement,
         insideInterviewOrBody,

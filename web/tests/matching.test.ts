@@ -771,7 +771,7 @@ test("getInterviewQuestions includes section intros, separates Weights & thresho
   );
 });
 
-test("shouldAdvanceInterviewOnEnter advances safely while ignoring textarea, select, buttons, review, and modifiers", () => {
+test("shouldAdvanceInterviewOnEnter advances safely on body, inputs, and closed select while ignoring textarea, open select, buttons, review, and modifiers", () => {
   const baseCheck: EnterKeyAdvanceCheck = {
     key: "Enter",
     repeat: false,
@@ -786,12 +786,21 @@ test("shouldAdvanceInterviewOnEnter advances safely while ignoring textarea, sel
     targetTagName: "BODY",
     targetRole: null,
     targetInputType: null,
+    isOpenSelect: false,
     isContentEditable: false,
     insideActionElement: false,
     insideInterviewOrBody: true,
   };
 
   assert.equal(shouldAdvanceInterviewOnEnter(baseCheck), true);
+  assert.equal(
+    shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "DIV", targetRole: "tabpanel" }),
+    true,
+  );
+  assert.equal(
+    shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "SELECT", isOpenSelect: false }),
+    true,
+  );
   assert.equal(
     shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "INPUT", targetInputType: "radio" }),
     true,
@@ -811,7 +820,10 @@ test("shouldAdvanceInterviewOnEnter advances safely while ignoring textarea, sel
 
   // Ignored interactive targets
   assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "TEXTAREA" }), false);
-  assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "SELECT" }), false);
+  assert.equal(
+    shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "SELECT", isOpenSelect: true }),
+    false,
+  );
   assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "BUTTON" }), false);
   assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, targetTagName: "A" }), false);
   assert.equal(shouldAdvanceInterviewOnEnter({ ...baseCheck, insideActionElement: true }), false);
