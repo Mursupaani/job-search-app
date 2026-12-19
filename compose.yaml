@@ -73,6 +73,8 @@ services:
       PGUSER: ${POSTGRES_USER:-job_search}
       PGDATABASE: ${POSTGRES_DB:-job_search}
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env or the environment}
+      AI_KEY_ENCRYPTION_KEY: ${AI_KEY_ENCRYPTION_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     ports:
       - "127.0.0.1:3000:3000"
     networks:

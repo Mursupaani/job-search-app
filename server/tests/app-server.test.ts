@@ -140,7 +140,7 @@ test("product app handles sign-in, session status, and non-JSON sign-out redirec
   assert.equal(activeSession.status, 200);
   assert.match(activeSession.headers.get("content-type") ?? "", /^application\/json\b/);
   assertSecurityHeaders(activeSession.headers);
-  assert.deepEqual(await activeSession.json(), { authenticated: true });
+  assert.deepEqual(await activeSession.json(), { authenticated: true, role: "member" });
 
   const signedOut = await signOut(tokenCookie);
   assert.equal(signedOut.status, 303);
@@ -212,7 +212,7 @@ test("POST /auth/sign-in revokes any presented existing session on successful re
   assert.equal(failedReSignIn.status, 401);
   assert.equal(failedReSignIn.headers.has("set-cookie"), false);
   const stillActiveAfterFailure = await sessionStatus(cookie1);
-  assert.deepEqual(await stillActiveAfterFailure.json(), { authenticated: true });
+  assert.deepEqual(await stillActiveAfterFailure.json(), { authenticated: true, role: "member" });
 
   const reSignIn = await signIn("Fictional-App-Pilot", password, { cookie: cookie1 });
   assert.equal(reSignIn.status, 204);
@@ -231,7 +231,7 @@ test("POST /auth/sign-in revokes any presented existing session on successful re
 
   const newSessionStatus = await sessionStatus(cookie2);
   assert.equal(newSessionStatus.status, 200);
-  assert.deepEqual(await newSessionStatus.json(), { authenticated: true });
+  assert.deepEqual(await newSessionStatus.json(), { authenticated: true, role: "member" });
 
   const cleanedUp = await signOut(cookie2, {
     secFetchSite: "same-origin",
@@ -303,7 +303,7 @@ test("POST /auth/sign-in and POST /auth/sign-out reject cross-origin and non-sam
   // Rejected sign-out attempts must leave the session active.
   const activeSession = await sessionStatus(tokenCookie);
   assert.equal(activeSession.status, 200);
-  assert.deepEqual(await activeSession.json(), { authenticated: true });
+  assert.deepEqual(await activeSession.json(), { authenticated: true, role: "member" });
   const postingsResponse = await fetch(`${origin}/api/postings`, {
     headers: { Cookie: tokenCookie },
     signal: AbortSignal.timeout(5000),
@@ -328,7 +328,7 @@ test("session expires after the server-enforced 30-minute deadline in PostgreSQL
 
   const activeSession = await sessionStatus(tokenCookie);
   assert.equal(activeSession.status, 200);
-  assert.deepEqual(await activeSession.json(), { authenticated: true });
+  assert.deepEqual(await activeSession.json(), { authenticated: true, role: "member" });
   const activePostings = await fetch(`${origin}/api/postings`, {
     headers: { Cookie: tokenCookie },
     signal: AbortSignal.timeout(5000),
@@ -385,7 +385,7 @@ test("auth endpoints reject wrong HTTP methods with 405 and Allow header", async
   assert.equal(getSignOut.headers.has("set-cookie"), false);
   const stillActive = await sessionStatus(tokenCookie);
   assert.equal(stillActive.status, 200);
-  assert.deepEqual(await stillActive.json(), { authenticated: true });
+  assert.deepEqual(await stillActive.json(), { authenticated: true, role: "member" });
 
   const cleanedUp = await signOut(tokenCookie, {
     secFetchSite: "same-origin",

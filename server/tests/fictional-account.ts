@@ -4,6 +4,7 @@ import { hashPassword } from "../src/account-password.ts";
 
 export interface CreateFictionalAccountOptions {
   seedProfile?: boolean;
+  role?: "admin" | "member";
 }
 
 async function seedFictionalProfile(client: Client, accountId: number): Promise<void> {
@@ -123,9 +124,10 @@ export async function createFictionalAccount(
   try {
     await client.connect();
     await client.query("BEGIN");
+    const role = options.role ?? "member";
     const inserted = await client.query<{ id: number }>(
-      "INSERT INTO accounts (username, sign_in_email, password_hash) VALUES ($1, $2, $3) RETURNING id",
-      [username, email, passwordHash],
+      "INSERT INTO accounts (username, sign_in_email, password_hash, role) VALUES ($1, $2, $3, $4) RETURNING id",
+      [username, email, passwordHash, role],
     );
     if (options.seedProfile) {
       await seedFictionalProfile(client, inserted.rows[0].id);
@@ -143,6 +145,7 @@ export async function createFictionalAccount(
 if (import.meta.main) {
   const { username, email, password } = await createFictionalAccount(undefined, undefined, {
     seedProfile: true,
+    role: "admin",
   });
   console.log(`Fictional username: ${username}\nFictional email: ${email}\nDisposable password: ${password}`);
 }

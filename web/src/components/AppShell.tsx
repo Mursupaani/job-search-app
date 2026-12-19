@@ -8,7 +8,9 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   UserCheck,
   X,
@@ -57,6 +59,7 @@ const navGroups: ReadonlyArray<{ heading: string; items: readonly NavItemConfig[
 
 export interface AppShellProps {
   activeSection: WorkspaceSection;
+  isAdmin: boolean;
   resolvedTheme: ResolvedTheme;
   busy: boolean;
   statusMessage: string;
@@ -69,6 +72,7 @@ export interface AppShellProps {
 
 export function AppShell({
   activeSection,
+  isAdmin,
   resolvedTheme,
   busy,
   statusMessage,
@@ -201,9 +205,54 @@ export function AppShell({
               })}
             </div>
           ))}
+          {isAdmin && (
+            <div className="space-y-1">
+              {(!isCollapsed || isMobile) && (
+                <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                  Administration
+                </p>
+              )}
+              <button
+                type="button"
+                aria-current={activeSection === "admin" ? "page" : undefined}
+                title={isCollapsed && !isMobile ? "Admin" : undefined}
+                onClick={() => handleNavClick("admin")}
+                className={[
+                  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors",
+                  isCollapsed && !isMobile ? "justify-center px-0" : "",
+                  activeSection === "admin"
+                    ? "bg-accent-soft text-accent-ink"
+                    : "text-ink-secondary hover:bg-surface-subtle hover:text-ink-primary",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+              >
+                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className={isCollapsed && !isMobile ? "sr-only" : "truncate"}>Admin</span>
+              </button>
+            </div>
+          )}
         </nav>
 
         <div className="shrink-0 space-y-1.5 border-t border-border-subtle p-2.5">
+          <button
+            type="button"
+            aria-current={activeSection === "ai" ? "page" : undefined}
+            title={isCollapsed && !isMobile ? "AI settings" : undefined}
+            onClick={() => handleNavClick("ai")}
+            className={[
+              "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors",
+              isCollapsed && !isMobile ? "justify-center px-0" : "",
+              activeSection === "ai"
+                ? "bg-accent-soft text-accent-ink"
+                : "text-ink-secondary hover:bg-surface-subtle hover:text-ink-primary",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+          >
+            <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className={isCollapsed && !isMobile ? "sr-only" : "truncate"}>AI settings</span>
+          </button>
           {statusMessage !== "" && (!isCollapsed || isMobile) && (
             <p
               role={statusError ? "alert" : "status"}

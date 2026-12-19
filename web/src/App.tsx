@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { checkSession, signIn, signOut } from "./api.ts";
+import { AdminWorkspace } from "./AdminWorkspace.tsx";
+import { AiSettingsWorkspace } from "./AiSettingsWorkspace.tsx";
+import { checkSession, signIn, signOut, type AccountRole } from "./api.ts";
 import { CareerProfileWorkspace } from "./CareerProfileWorkspace.tsx";
 import { AppShell } from "./components/AppShell.tsx";
 import { AuthScreen } from "./components/AuthScreen.tsx";
 import {
   formatAppHash,
   parseAppHash,
+  type AiTab,
   type AppRoute,
   type MatchingTab,
   type ProfileTab,
@@ -29,6 +32,7 @@ type ViewState = "loading" | "signed-out" | "signed-in" | "error";
 
 export function App() {
   const [view, setView] = useState<ViewState>("loading");
+  const [role, setRole] = useState<AccountRole>("member");
   const [route, setRoute] = useState<AppRoute>(() =>
     typeof window === "undefined" ? { section: "postings" } : parseAppHash(window.location.hash),
   );
@@ -84,7 +88,13 @@ export function App() {
     try {
       const session = await checkSession();
       if (isCancelled()) return;
-      setView(session === "authenticated" ? "signed-in" : "signed-out");
+      if (session.authenticated) {
+        setRole(session.role);
+        setView("signed-in");
+      } else {
+        setRole("member");
+        setView("signed-out");
+      }
     } catch {
       if (isCancelled()) return;
       setView("error");
@@ -115,7 +125,13 @@ export function App() {
         setIdentifier("");
         setStatusMessage("");
         setStatusError(false);
-        setView("signed-in");
+        const session = await checkSession();
+        if (session.authenticated) {
+          setRole(session.role);
+          setView("signed-in");
+        } else {
+          setView("signed-out");
+        }
       } else if (result === "busy") {
         setStatusError(true);
         setStatusMessage("Sign-in is temporarily busy. Try again shortly.");
@@ -137,6 +153,7 @@ export function App() {
     setStatusMessage("Signing out…");
     try {
       await signOut();
+      setRole("member");
       navigate({ section: "postings" });
       setView("signed-out");
       setStatusError(false);
@@ -150,6 +167,7 @@ export function App() {
   }
 
   const handleSessionExpired = useCallback(() => {
+    setRole("member");
     navigate({ section: "postings" });
     setView("signed-out");
     setStatusError(false);
@@ -165,14 +183,21 @@ export function App() {
           section: "profile",
           tab: route.section === "profile" ? route.tab : "details",
         });
-      } else {
+      } else if (section === "matching") {
         navigate({
           section: "matching",
           tab: route.section === "matching" ? route.tab : "interview",
         });
+      } else if (section === "ai") {
+        navigate({
+          section: "ai",
+          tab: route.section === "ai" ? route.tab : "settings",
+        });
+      } else if (section === "admin" && role === "admin") {
+        navigate({ section: "admin", tab: "ai" });
       }
     },
-    [navigate, route],
+    [navigate, route, role],
   );
 
   const handleSelectProfileTab = useCallback(
@@ -185,6 +210,13 @@ export function App() {
   const handleSelectMatchingTab = useCallback(
     (tab: MatchingTab) => {
       navigate({ section: "matching", tab });
+    },
+    [navigate],
+  );
+
+  const handleSelectAiTab = useCallback(
+    (tab: AiTab) => {
+      navigate({ section: "ai", tab });
     },
     [navigate],
   );
@@ -210,7 +242,8 @@ export function App() {
 
   return (
     <AppShell
-      activeSection={route.section}
+      activeSection={route.section === "admin" && role !== "admin" ? "postings" : route.section}
+      isAdmin={role === "admin"}
       resolvedTheme={resolvedTheme}
       busy={busy}
       statusMessage={statusMessage}
@@ -219,7 +252,7 @@ export function App() {
       onToggleTheme={handleToggleTheme}
       onSignOut={() => void handleSignOut()}
     >
-      {route.section === "postings" && (
+      {(route.section === "postings" || (route.section === "admin" && role !== "admin")) && (
         <PostingsWorkspace busy={busy} onSessionExpired={handleSessionExpired} />
       )}
       {route.section === "profile" && (
@@ -237,6 +270,17 @@ export function App() {
           onSelectTab={handleSelectMatchingTab}
           onSessionExpired={handleSessionExpired}
         />
+      )}
+      {route.section === "ai" && (
+        <AiSettingsWorkspace
+          activeTab={route.tab}
+          busy={busy}
+          onSelectTab={handleSelectAiTab}
+          onSessionExpired={handleSessionExpired}
+        />
+      )}
+      {route.section === "admin" && role === "admin" && (
+        <AdminWorkspace onSessionExpired={handleSessionExpired} />
       )}
     </AppShell>
   );

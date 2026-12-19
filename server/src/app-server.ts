@@ -1,13 +1,19 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { bootstrapGeminiApiKeyFromEnv } from "./ai-crypto.ts";
+import { recoverStaleDispatchingRequests } from "./ai-gateway.ts";
+import { pruneExpiredAiRequests } from "./ai-limits.ts";
+import { handleAdminAiRequest, handleAiRequest } from "./ai-routes.ts";
 import { handleProfileRequest } from "./career-profile.ts";
-import { closePool } from "./db.ts";
+import { closePool, getPool } from "./db.ts";
+import { refreshEcbRateIfStale } from "./ecb-rates.ts";
 import { handlePostingById, handlePostingsCollection } from "./job-postings.ts";
 import { getSessionStatus, signIn, signOut } from "./local-session.ts";
 import { handleMatchingRequest } from "./matching.ts";
 import { handleHealth, startHttpsServer } from "./http-server.ts";
+import { logServerError } from "./http-response.ts";
 import { handleWebAppRequest } from "./web-assets.ts";
 
-/** Routes product web shell, session, postings API, profile API, and health requests. */
+/** Routes product web shell, session, postings API, profile API, matching API, AI gateway API, and health requests. */
 export function handleAppRequest(
   request: IncomingMessage,
   response: ServerResponse,
@@ -50,9 +56,53 @@ export function handleAppRequest(
     return;
   }
 
+  if (path === "/api/ai" || path.startsWith("/api/ai/")) {
+    void handleAiRequest(request, response, path);
+    return;
+  }
+
+  if (path === "/api/admin/ai" || path.startsWith("/api/admin/ai/")) {
+    void handleAdminAiRequest(request, response, path);
+    return;
+  }
+
   handleHealth(request, response);
 }
 
+async function runStartupMaintenance(): Promise<void> {
+  const pool = getPool();
+  try {
+    await bootstrapGeminiApiKeyFromEnv(pool);
+  } catch (error) {
+    logServerError("startup bootstrapGeminiApiKeyFromEnv", 500, error);
+  }
+  try {
+    await recoverStaleDispatchingRequests(pool, true);
+  } catch (error) {
+    logServerError("startup recoverStaleDispatchingRequests", 500, error);
+  }
+  try {
+    await pruneExpiredAiRequests(pool);
+  } catch (error) {
+    logServerError("startup pruneExpiredAiRequests", 500, error);
+  }
+  // Best-effort non-blocking ECB refresh; offline environments keep cached rate.
+  void refreshEcbRateIfStale(pool).catch(() => undefined);
+}
+
 if (import.meta.main) {
-  startHttpsServer(handleAppRequest, { onShutdown: closePool });
+  void runStartupMaintenance();
+  const maintenanceTimer = setInterval(() => {
+    const pool = getPool();
+    void pruneExpiredAiRequests(pool).catch(() => undefined);
+    void refreshEcbRateIfStale(pool).catch(() => undefined);
+  }, 60 * 60 * 1000);
+  maintenanceTimer.unref();
+
+  startHttpsServer(handleAppRequest, {
+    onShutdown: async () => {
+      clearInterval(maintenanceTimer);
+      await closePool();
+    },
+  });
 }

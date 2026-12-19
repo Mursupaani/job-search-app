@@ -138,6 +138,21 @@ values as `NULL`. `bash db/test-postgresql.sh` runs
 [job_posting_metadata.sql](../db/tests/job_posting_metadata.sql) alongside the
 earlier SQL suites.
 
+## AI gateway and spending caps migration
+
+The [eighth migration](../db/migrations/008_ai_gateway_and_limits.sql) adds
+`accounts.role` (`'admin' | 'member'`) and creates `app_ai_settings`,
+`account_ai_settings`, `model_prices`, `exchange_rates`, `ai_requests`,
+`deleted_account_spending`, and `deleted_account_reservations`. All `NUMERIC`
+columns enforce explicit finite bounds (rejecting `NaN` and `±Infinity`),
+encrypted Gemini key and staged preview columns require full AES-256-GCM tuples,
+`ai_requests` rejects mismatched `confirmed_hash` when `requires_preview` is
+true and forbids staged ciphertext on finished/unconfirmed/cancelled rows, and
+the `deleted_account_*` tables carry no `account_id` or prompt content. See
+[ADR 0006](adr/0006-gemini-ai-gateway-and-caps.md). `bash db/test-postgresql.sh`
+runs [ai_gateway.sql](../db/tests/ai_gateway.sql) alongside the earlier SQL
+suites.
+
 ## Ownership of linked records
 
 Relationships between account-owned records must stay within one account. For
