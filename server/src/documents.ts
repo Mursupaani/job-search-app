@@ -674,7 +674,7 @@ export async function listDocumentsForPosting(
   postingId: number,
 ): Promise<DocumentRecord[]> {
   const res = await db.query<{ id: number }>(
-    `SELECT id FROM documents WHERE owner_id = $1 AND posting_id = $2 ORDER BY doc_type ASC`,
+    `SELECT id FROM documents WHERE owner_id = $1 AND posting_id = $2 AND current_version_id IS NOT NULL ORDER BY doc_type ASC`,
     [ownerId, postingId],
   );
   const docs: DocumentRecord[] = [];
@@ -683,6 +683,40 @@ export async function listDocumentsForPosting(
     if (doc) docs.push(doc);
   }
   return docs;
+}
+
+export async function listDocumentVersions(
+  db: QueryExecutor,
+  ownerId: number,
+  documentId: number,
+): Promise<Array<{ id: number; versionNumber: number; source: DocumentVersionSource; language: DocumentLanguage; createdAt: string; isSubmitted: boolean }>> {
+  const res = await db.query<{
+    id: number;
+    version_number: number;
+    source: DocumentVersionSource;
+    language: DocumentLanguage;
+    created_at: Date;
+    is_submitted: boolean;
+  }>(
+    `SELECT dv.id, dv.version_number, dv.source, dv.language, dv.created_at,
+            EXISTS (
+              SELECT 1 FROM applications a
+              WHERE a.owner_id = dv.owner_id
+                AND (a.submitted_cv_version_id = dv.id OR a.submitted_cover_letter_version_id = dv.id)
+            ) AS is_submitted
+     FROM document_versions dv
+     WHERE dv.owner_id = $1 AND dv.document_id = $2
+     ORDER BY dv.version_number DESC, dv.id DESC`,
+    [ownerId, documentId],
+  );
+  return res.rows.map((r) => ({
+    id: r.id,
+    versionNumber: r.version_number,
+    source: r.source,
+    language: r.language,
+    createdAt: r.created_at.toISOString(),
+    isSubmitted: r.is_submitted,
+  }));
 }
 
 export async function listStartingPoints(

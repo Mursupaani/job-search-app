@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import {
   Briefcase,
+  Building2,
+  ClipboardCheck,
   FileText,
   LogOut,
   Menu,
@@ -46,7 +48,11 @@ interface NavItemConfig {
 const navGroups: ReadonlyArray<{ heading: string; items: readonly NavItemConfig[] }> = [
   {
     heading: "Workspace",
-    items: [{ id: "postings", label: "Saved postings", icon: FileText }],
+    items: [
+      { id: "postings", label: "Saved postings", icon: FileText },
+      { id: "applications", label: "Applications", icon: ClipboardCheck },
+      { id: "companies", label: "Companies", icon: Building2 },
+    ],
   },
   {
     heading: "Profile & Matching",

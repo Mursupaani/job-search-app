@@ -28,6 +28,12 @@ import {
   isWritingStyle,
   type WritingStyle,
 } from "./drafting-schemas.ts";
+import { applyCompanySummaryAiResponse, type CompanySummarySource } from "./companies.ts";
+import {
+  buildCompanySummaryPrompt,
+  COMPANY_SUMMARY_RESPONSE_SCHEMA,
+  COMPANY_SUMMARY_SYSTEM_INSTRUCTION,
+} from "./company-summary-schema.ts";
 import {
   applyConsistencyCheckAiResponse,
   applyCoverLetterDraftAiResponse,
@@ -57,13 +63,15 @@ type BackgroundJobType =
   | "cv_extract"
   | "cv_draft"
   | "cover_letter_draft"
-  | "consistency_check";
+  | "consistency_check"
+  | "company_summary";
 
 interface ClaimedJobRow {
   id: number;
   owner_id: number;
   job_type: BackgroundJobType;
   posting_id: number | null;
+  company_id: number | null;
   uploaded_file_id: number | null;
   status: string;
   ai_request_attempt_id: string | null;
@@ -321,7 +329,7 @@ export class BackgroundWorker {
 
     const claimed = await withTransaction(async (client) => {
       const pick = await client.query<ClaimedJobRow>(
-        `SELECT id, owner_id, job_type, posting_id, uploaded_file_id, status,
+        `SELECT id, owner_id, job_type, posting_id, company_id, uploaded_file_id, status,
                 ai_request_attempt_id, evidence_fingerprint, input_payload, attempts
          FROM background_jobs
          WHERE status IN ('queued', 'ready_to_dispatch', 'queued_budget', 'queued_pricing', 'queued_fx')
@@ -546,6 +554,58 @@ export class BackgroundWorker {
         responseJsonSchema = CONSISTENCY_CHECK_RESPONSE_SCHEMA;
         includeConfirmedProfile = true;
         maxOutputTokens = MAX_DRAFTING_OUTPUT_TOKENS;
+      } else if (job.job_type === "company_summary" && job.company_id !== null) {
+        const compRes = await this.pool.query<{ name: string; extra_notes: string | null }>(
+          `SELECT name, extra_notes FROM companies WHERE id = $1 AND owner_id = $2`,
+          [job.company_id, job.owner_id],
+        );
+        const company = compRes.rows[0];
+        if (!company) {
+          await markJobFinished(this.pool, job.id, "cancelled", { errorMessage: "Company not found." });
+          return;
+        }
+        const postingsRes = await this.pool.query<{
+          id: number;
+          position_title: string | null;
+          original_text: string;
+        }>(
+          `SELECT id, position_title, original_text
+           FROM job_postings
+           WHERE owner_id = $1 AND company_id = $2
+           ORDER BY created_at DESC, id DESC
+           LIMIT 5`,
+          [job.owner_id, job.company_id],
+        );
+        const sources: CompanySummarySource[] = [];
+        const postingInputs = postingsRes.rows.map((p) => {
+          sources.push({
+            type: "posting",
+            postingId: p.id,
+            label: p.position_title ? `${p.position_title} (#${p.id})` : `Posting #${p.id}`,
+          });
+          return {
+            postingId: p.id,
+            positionTitle: p.position_title,
+            excerpt: p.original_text.slice(0, 2000),
+          };
+        });
+        if (company.extra_notes && company.extra_notes.trim().length > 0) {
+          sources.push({ type: "user_notes", label: "User-provided notes" });
+        }
+        await this.pool.query(
+          `UPDATE background_jobs SET input_payload = $2::jsonb WHERE id = $1`,
+          [job.id, JSON.stringify({ sources })],
+        );
+        job.input_payload = { sources };
+        systemInstruction = COMPANY_SUMMARY_SYSTEM_INSTRUCTION;
+        promptText = buildCompanySummaryPrompt({
+          companyName: company.name,
+          postings: postingInputs,
+          extraNotes: company.extra_notes,
+        });
+        responseJsonSchema = COMPANY_SUMMARY_RESPONSE_SCHEMA;
+        includeConfirmedProfile = false;
+        maxOutputTokens = 2048;
       } else {
         const cvText = typeof job.input_payload?.text === "string" ? job.input_payload.text : "";
         if (!cvText.trim()) {
@@ -587,7 +647,7 @@ export class BackgroundWorker {
       await this.pool.query(
         `UPDATE background_jobs
          SET ai_request_attempt_id = $2,
-             input_payload = CASE WHEN job_type IN ('cv_draft', 'cover_letter_draft', 'consistency_check') THEN input_payload ELSE NULL END,
+             input_payload = CASE WHEN job_type IN ('cv_draft', 'cover_letter_draft', 'consistency_check', 'company_summary') THEN input_payload ELSE NULL END,
              updated_at = CURRENT_TIMESTAMP
          WHERE id = $1`,
         [job.id, attemptId],
@@ -811,6 +871,24 @@ export class BackgroundWorker {
         }
         await markJobFinished(this.pool, job.id, "succeeded", {
           resultSummary: { consistencyStatus: result.status, findingsCount: result.findingsCount },
+        });
+      } else if (job.job_type === "company_summary" && job.company_id !== null) {
+        const rawSources = Array.isArray(job.input_payload?.sources)
+          ? (job.input_payload.sources as CompanySummarySource[])
+          : [];
+        const applied = await withTransaction(
+          (client) =>
+            applyCompanySummaryAiResponse(client, job.owner_id, job.company_id!, responseText, rawSources),
+          this.pool,
+        );
+        if (!applied.ok) {
+          await markJobFinished(this.pool, job.id, "failed_terminal", {
+            errorMessage: applied.error,
+          });
+          return;
+        }
+        await markJobFinished(this.pool, job.id, "succeeded", {
+          resultSummary: { status: applied.status, reason: applied.reason },
         });
       } else {
         const applied = await withTransaction(

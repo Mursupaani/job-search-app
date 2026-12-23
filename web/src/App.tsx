@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { AdminWorkspace } from "./AdminWorkspace.tsx";
 import { AiSettingsWorkspace } from "./AiSettingsWorkspace.tsx";
+import { ApplicationsWorkspace } from "./ApplicationsWorkspace.tsx";
 import { checkSession, signIn, signOut, type AccountRole } from "./api.ts";
 import { CareerProfileWorkspace } from "./CareerProfileWorkspace.tsx";
+import { CompaniesWorkspace } from "./CompaniesWorkspace.tsx";
 import { AppShell } from "./components/AppShell.tsx";
 import { AuthScreen } from "./components/AuthScreen.tsx";
 import {
@@ -178,6 +180,10 @@ export function App() {
     (section: WorkspaceSection) => {
       if (section === "postings") {
         navigate({ section: "postings" });
+      } else if (section === "applications") {
+        navigate({ section: "applications" });
+      } else if (section === "companies") {
+        navigate({ section: "companies" });
       } else if (section === "profile") {
         navigate({
           section: "profile",
@@ -254,6 +260,34 @@ export function App() {
     >
       {(route.section === "postings" || (route.section === "admin" && role !== "admin")) && (
         <PostingsWorkspace busy={busy} onSessionExpired={handleSessionExpired} />
+      )}
+      {route.section === "applications" && (
+        <ApplicationsWorkspace
+          selectedApplicationId={route.applicationId}
+          onSelectApplication={(applicationId) =>
+            navigate(
+              applicationId !== undefined
+                ? { section: "applications", applicationId }
+                : { section: "applications" },
+            )
+          }
+          onOpenCompany={(companyId) => navigate({ section: "companies", companyId })}
+          onSessionExpired={handleSessionExpired}
+        />
+      )}
+      {route.section === "companies" && (
+        <CompaniesWorkspace
+          selectedCompanyId={route.companyId}
+          onSelectCompany={(companyId) =>
+            navigate(
+              companyId !== undefined
+                ? { section: "companies", companyId }
+                : { section: "companies" },
+            )
+          }
+          onOpenApplication={(applicationId) => navigate({ section: "applications", applicationId })}
+          onSessionExpired={handleSessionExpired}
+        />
       )}
       {route.section === "profile" && (
         <CareerProfileWorkspace

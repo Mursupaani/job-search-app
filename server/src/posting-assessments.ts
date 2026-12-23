@@ -7,6 +7,7 @@ import {
   type ParsedSkillCriterion,
 } from "./assessment-schemas.ts";
 import type { QueryExecutor } from "./db.ts";
+import { findOrCreateCompanyByName } from "./companies.ts";
 import {
   DEFAULT_MATCHING_SETTINGS,
   evaluatePostingMatch,
@@ -782,6 +783,22 @@ export async function applyPostingAssessmentAiResponse(
       data.hintsAtUnstatedBenefits,
     ],
   );
+
+  // Auto-link extracted company name if the posting is not yet linked to a company.
+  const effectiveCompanyName = posting.company_name ?? data.companyName;
+  if (effectiveCompanyName && effectiveCompanyName.trim().length > 0) {
+    const compCheck = await db.query<{ company_id: number | null }>(
+      `SELECT company_id FROM job_postings WHERE id = $1 AND owner_id = $2`,
+      [postingId, ownerId],
+    );
+    if (compCheck.rows[0]?.company_id === null) {
+      const { company } = await findOrCreateCompanyByName(db, ownerId, effectiveCompanyName);
+      await db.query(
+        `UPDATE job_postings SET company_id = $3 WHERE id = $1 AND owner_id = $2 AND company_id IS NULL`,
+        [postingId, ownerId, company.id],
+      );
+    }
+  }
 
   const settings = await loadMatchingSettings(db, ownerId);
   const preferences = await loadPreferencesForScoring(db, ownerId);

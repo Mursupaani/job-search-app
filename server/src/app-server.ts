@@ -11,6 +11,8 @@ import {
 import { handleProfileRequest } from "./career-profile.ts";
 import { handleCvFilesRequest } from "./cv-files.ts";
 import { closePool, getPool } from "./db.ts";
+import { handleApplicationsRequest } from "./applications-routes.ts";
+import { handleCompaniesRequest } from "./companies-routes.ts";
 import { handleDocumentsRequest } from "./documents-routes.ts";
 import { refreshEcbRateIfStale } from "./ecb-rates.ts";
 import { handleHealth, startHttpsServer } from "./http-server.ts";
@@ -92,6 +94,16 @@ export function handleAppRequest(
   const postingDocumentsMatch = /^\/api\/postings\/[^/]+\/documents(?:\/generate)?$/.exec(path);
   if (postingDocumentsMatch) {
     void handleDocumentsRequest(request, response, path);
+    return;
+  }
+
+  if (path === "/api/companies" || path.startsWith("/api/companies/")) {
+    void handleCompaniesRequest(request, response, path);
+    return;
+  }
+
+  if (path === "/api/applications" || path.startsWith("/api/applications/")) {
+    void handleApplicationsRequest(request, response, path);
     return;
   }
 

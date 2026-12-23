@@ -1,10 +1,12 @@
-import { useState } from "react";
-import { CheckCircle2, RefreshCw, RotateCcw, XCircle } from "lucide-react";
-import { markPostingApplied, passPosting, reassessPosting, reopenPosting, updatePosting } from "./api.ts";
+import { useEffect, useState } from "react";
+import { Building2, CheckCircle2, RefreshCw, RotateCcw, XCircle } from "lucide-react";
+import { passPosting, reassessPosting, reopenPosting, updatePosting } from "./api.ts";
+import { fetchCompanies, relinkPostingCompany, type CompanyRecord } from "./companies-api.ts";
 import { JobApprovalCard } from "./components/JobApprovalCard.tsx";
 import { AlertBanner } from "./components/ui/AlertBanner.tsx";
 import { Badge } from "./components/ui/Badge.tsx";
 import { Button } from "./components/ui/Button.tsx";
+import { MarkAppliedModal } from "./MarkAppliedModal.tsx";
 import {
   formatOutcomeLabel,
   formatScoreSummary,
@@ -30,6 +32,21 @@ export function PostingAssessmentPanel({
   const [showCriteria, setShowCriteria] = useState(true);
   const [repairOpen, setRepairOpen] = useState(false);
   const [repairText, setRepairText] = useState(posting.originalText);
+  const [markAppliedOpen, setMarkAppliedOpen] = useState(false);
+  const [dismissedCloseMatch, setDismissedCloseMatch] = useState(false);
+  const [companyOptions, setCompanyOptions] = useState<CompanyRecord[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchCompanies().then((res) => {
+      if (!cancelled && res.status === "ok") {
+        setCompanyOptions(res.companies);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [posting.id, posting.companyId]);
 
   const confirmed = posting.userConfirmedDetails ?? {};
   const [salaryConfirm, setSalaryConfirm] = useState(
@@ -62,14 +79,14 @@ export function PostingAssessmentPanel({
           ? "danger"
           : "neutral";
 
-  async function handleMarkApplied() {
+  async function handleLinkExistingCompany(companyId: number) {
     setBusy(true);
     setError("");
     try {
-      const res = await markPostingApplied(posting.id);
+      const res = await relinkPostingCompany(posting.id, companyId);
       if (res.status === "unauthenticated") return onSessionExpired();
-      if (res.status === "updated") onPostingUpdated(res.posting);
-      else if (res.status === "validation-error") setError(res.message);
+      if (res.status === "error") setError(res.message);
+      else onReloadPosting(posting.id);
     } finally {
       setBusy(false);
     }
@@ -213,11 +230,47 @@ export function PostingAssessmentPanel({
                 <XCircle className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
                 Pass on role
               </Button>
-              <Button size="sm" variant="primary" disabled={busy} onClick={() => void handleMarkApplied()}>
+              <Button size="sm" variant="primary" disabled={busy} onClick={() => setMarkAppliedOpen(true)}>
                 <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
                 Mark as applied
               </Button>
             </>
+          )}
+          {isApplied && (
+            <a
+              href={posting.applicationId ? `#applications/${posting.applicationId}` : "#applications"}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-default bg-surface-card px-2.5 text-xs font-medium text-accent-ink hover:bg-surface-subtle"
+            >
+              View application
+            </a>
+          )}
+          {posting.companyId && (
+            <a
+              href={`#companies/${posting.companyId}`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-subtle px-2.5 text-xs font-medium text-ink-secondary hover:text-ink-primary"
+            >
+              <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
+              Company
+            </a>
+          )}
+          {companyOptions.length > 0 && (
+            <select
+              aria-label="Link posting to company"
+              value={posting.companyId ? String(posting.companyId) : ""}
+              disabled={busy}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val) void handleLinkExistingCompany(Number(val));
+              }}
+              className="h-8 max-w-[180px] rounded-lg border border-border-default bg-surface-input px-2 text-xs text-ink-primary"
+            >
+              <option value="">Link company…</option>
+              {companyOptions.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
           )}
           {isPassed && (
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => void handleReopen()}>
@@ -227,6 +280,39 @@ export function PostingAssessmentPanel({
           )}
         </div>
       </div>
+
+      {!dismissedCloseMatch && posting.companyCloseMatches && posting.companyCloseMatches.length > 0 && (
+        <div className="rounded-lg border border-warning-border bg-warning-soft px-3.5 py-2.5 text-xs text-warning-ink">
+          <p className="font-medium">
+            A similar company already exists: <strong>{posting.companyCloseMatches[0]!.name}</strong>.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void handleLinkExistingCompany(posting.companyCloseMatches![0]!.id)}
+            >
+              Link to &ldquo;{posting.companyCloseMatches[0]!.name}&rdquo;
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setDismissedCloseMatch(true)}>
+              Keep &ldquo;{posting.companyName ?? "new name"}&rdquo;
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {markAppliedOpen && (
+        <MarkAppliedModal
+          posting={posting}
+          onClose={() => setMarkAppliedOpen(false)}
+          onApplied={() => {
+            setMarkAppliedOpen(false);
+            onReloadPosting(posting.id);
+          }}
+          onSessionExpired={onSessionExpired}
+        />
+      )}
 
       {error && <AlertBanner variant="error">{error}</AlertBanner>}
 
