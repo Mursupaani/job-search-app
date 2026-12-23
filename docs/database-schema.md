@@ -203,6 +203,20 @@ active drafting/consistency job per `(posting_id, job_type)`. See
 runs [documents_and_templates.sql](../db/tests/documents_and_templates.sql)
 alongside the earlier SQL suites.
 
+## Applications, companies, and replies migration
+
+The [thirteenth migration](../db/migrations/013_applications_companies_and_replies.sql)
+creates `companies`, `applications`, and `application_replies`, adds nullable
+`job_postings.company_id` (`ON DELETE SET NULL (company_id)`), protects
+submitted document versions with `ON DELETE RESTRICT`, enforces mutual exclusion
+between `submitted_*_version_id` and `*_deleted_at`, and extends
+`background_jobs` with `company_id` and the `company_summary` job type (at most
+one active summary job per company). See
+[ADR 0011](adr/0011-application-tracking-companies-and-replies.md).
+`bash db/test-postgresql.sh` runs
+[applications_companies_and_replies.sql](../db/tests/applications_companies_and_replies.sql)
+alongside the earlier SQL suites.
+
 ## Ownership of linked records
 
 Relationships between account-owned records must stay within one account. For

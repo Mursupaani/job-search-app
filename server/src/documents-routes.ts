@@ -12,6 +12,7 @@ import {
   enqueueDraftingJob,
   insertDocumentVersion,
   listDocumentsForPosting,
+  listDocumentVersions,
   listStartingPoints,
   loadDocumentById,
   loadDocumentTemplate,
@@ -339,7 +340,7 @@ export async function handleDocumentsRequest(
       return;
     }
 
-    // POST /api/documents/:id/versions
+    // GET / POST /api/documents/:id/versions
     const versionsMatch = /^\/api\/documents\/([^/]+)\/versions$/.exec(path);
     if (versionsMatch) {
       const documentId = parsePositiveIntId(versionsMatch[1]);
@@ -347,8 +348,28 @@ export async function handleDocumentsRequest(
         sendJson(response, 400, { error: "Invalid document id." });
         return;
       }
+      if (request.method === "GET") {
+        const session = await runWithSession(request, async (db, accountId) => {
+          const exists = await db.query<{ id: number }>(
+            `SELECT id FROM documents WHERE id = $1 AND owner_id = $2`,
+            [documentId, accountId],
+          );
+          if (!exists.rows[0]) return null;
+          return listDocumentVersions(db, accountId, documentId);
+        });
+        if (!session.authenticated) {
+          sendJson(response, 401, { error: "Sign in first" });
+          return;
+        }
+        if (session.result === null) {
+          sendJson(response, 404, { error: "Document not found." });
+          return;
+        }
+        sendJson(response, 200, { versions: session.result });
+        return;
+      }
       if (request.method !== "POST") {
-        sendJson(response, 405, { error: "Use POST" }, { Allow: "POST" });
+        sendJson(response, 405, { error: "Use GET or POST" }, { Allow: "GET, POST" });
         return;
       }
       const body = await readMutationJson(request, response);
@@ -620,11 +641,55 @@ export async function handleDocumentsRequest(
         }
         const session = await runWithSession(request, async (_db, accountId) =>
           withTransaction(async (db) => {
-            const res = await db.query(
-              `DELETE FROM documents WHERE id = $1 AND owner_id = $2`,
+            const existsRes = await db.query<{ id: number }>(
+              `SELECT id FROM documents WHERE id = $1 AND owner_id = $2 FOR UPDATE`,
               [documentId, accountId],
             );
-            return (res.rowCount ?? 0) > 0;
+            if (!existsRes.rows[0]) return null;
+
+            const submittedRes = await db.query<{ id: number }>(
+              `SELECT dv.id
+               FROM document_versions dv
+               WHERE dv.document_id = $1 AND dv.owner_id = $2
+                 AND EXISTS (
+                   SELECT 1 FROM applications a
+                   WHERE a.owner_id = $2
+                     AND (a.submitted_cv_version_id = dv.id OR a.submitted_cover_letter_version_id = dv.id)
+                 )`,
+              [documentId, accountId],
+            );
+            const preservedSubmittedVersions = submittedRes.rows.length;
+            if (preservedSubmittedVersions === 0) {
+              await db.query(
+                `DELETE FROM documents WHERE id = $1 AND owner_id = $2`,
+                [documentId, accountId],
+              );
+              return { deleted: true, preservedSubmittedVersions: 0 };
+            }
+
+            // Preserve submitted versions and parent document row; clear working-draft pointers and delete only unreferenced versions.
+            await db.query(
+              `UPDATE documents
+               SET current_version_id = NULL,
+                   baseline_version_id = NULL,
+                   last_reviewed_version_id = NULL,
+                   consistency_status = 'unchecked',
+                   consistency_findings = '[]'::jsonb,
+                   updated_at = CURRENT_TIMESTAMP
+               WHERE id = $1 AND owner_id = $2`,
+              [documentId, accountId],
+            );
+            await db.query(
+              `DELETE FROM document_versions dv
+               WHERE dv.document_id = $1 AND dv.owner_id = $2
+                 AND NOT EXISTS (
+                   SELECT 1 FROM applications a
+                   WHERE a.owner_id = $2
+                     AND (a.submitted_cv_version_id = dv.id OR a.submitted_cover_letter_version_id = dv.id)
+                 )`,
+              [documentId, accountId],
+            );
+            return { deleted: true, preservedSubmittedVersions };
           }),
         );
         if (!session.authenticated) {
@@ -635,7 +700,7 @@ export async function handleDocumentsRequest(
           sendJson(response, 404, { error: "Document not found." });
           return;
         }
-        sendJson(response, 200, { deleted: true });
+        sendJson(response, 200, session.result);
         return;
       }
       sendJson(response, 405, { error: "Use DELETE" }, { Allow: "DELETE" });

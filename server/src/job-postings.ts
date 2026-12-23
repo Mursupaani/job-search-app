@@ -1,6 +1,13 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { cancelAiRequest } from "./ai-gateway.ts";
+import { loadApplicationById, validateSubmittedVersion } from "./applications.ts";
 import { wakeSharedBackgroundWorker } from "./background-worker.ts";
+import {
+  findCloseCompanyMatches,
+  findOrCreateCompanyByName,
+  listOwnerCompanyNames,
+  type CompanyCloseMatch,
+} from "./companies.ts";
 import { getPool, withTransaction, type QueryExecutor } from "./db.ts";
 import { isJsonContentType, parseHttpUrl, parsePositiveIntId, readJsonBody } from "./http-request.ts";
 import { logServerError, sendJson } from "./http-response.ts";
@@ -27,6 +34,7 @@ interface PostingRow {
   id: number;
   original_text: string;
   source_url: string | null;
+  company_id: number | null;
   company_name: string | null;
   position_title: string | null;
   applied_at: Date | null;
@@ -71,8 +79,11 @@ interface SavedPosting {
   id: number;
   originalText: string;
   sourceUrl: string | null;
+  companyId: number | null;
   companyName: string | null;
   positionTitle: string | null;
+  applicationId?: number | null;
+  companyCloseMatches?: CompanyCloseMatch[];
   appliedAt: string | null;
   passedAt: string | null;
   isCompleteOverride: boolean;
@@ -102,6 +113,7 @@ type PostingInputResult =
       ok: true;
       originalText: string;
       sourceUrl: string | null;
+      companyId: number | null;
       companyName: string | null;
       positionTitle: string | null;
     }
@@ -112,6 +124,8 @@ type PostingPatchInputResult =
       ok: true;
       hasCompanyName: boolean;
       companyName: string | null;
+      hasCompanyId: boolean;
+      companyId: number | null;
       hasPositionTitle: boolean;
       positionTitle: string | null;
       hasOriginalText: boolean;
@@ -124,7 +138,7 @@ type PostingPatchInputResult =
   | { ok: false; error: string };
 
 const POSTING_COLUMNS = `
-  id, original_text, source_url, company_name, position_title,
+  id, original_text, source_url, company_id, company_name, position_title,
   applied_at, passed_at, is_complete_override, summary, location, work_arrangement,
   salary_range, contract_type, publication_date::text, application_deadline_date::text,
   extracted_benefits, hints_at_unstated_benefits, user_confirmed_details, created_at
@@ -182,8 +196,10 @@ function formatPosting(
     id: row.id,
     originalText: row.original_text,
     sourceUrl: row.source_url,
+    companyId: row.company_id ?? null,
     companyName: row.company_name,
     positionTitle: row.position_title,
+    applicationId: null,
     appliedAt: row.applied_at ? row.applied_at.toISOString() : null,
     passedAt: row.passed_at ? row.passed_at.toISOString() : null,
     isCompleteOverride: row.is_complete_override,
@@ -203,6 +219,7 @@ function formatPosting(
     createdAt: row.created_at.toISOString(),
     assessment,
     activeJob,
+    companyCloseMatches: [],
   };
 }
 
@@ -352,10 +369,21 @@ function parsePostingInput(body: unknown): PostingInputResult {
     return { ok: false, error: parsedPositionTitle.error };
   }
 
+  const rawCompanyId = Object.hasOwn(record, "companyId") ? record.companyId : undefined;
+  let companyId: number | null = null;
+  if (rawCompanyId !== undefined && rawCompanyId !== null) {
+    const parsedId = parsePositiveIntId(String(rawCompanyId));
+    if (parsedId === null) {
+      return { ok: false, error: "Invalid companyId" };
+    }
+    companyId = parsedId;
+  }
+
   return {
     ok: true,
     originalText,
     sourceUrl: parsedUrl.value,
+    companyId,
     companyName: parsedCompanyName.value,
     positionTitle: parsedPositionTitle.value,
   };
@@ -368,6 +396,7 @@ function parsePostingPatchInput(body: unknown): PostingPatchInputResult {
 
   const record = body as Record<string, unknown>;
   const allowedKeys = new Set([
+    "companyId",
     "companyName",
     "positionTitle",
     "originalText",
@@ -380,6 +409,7 @@ function parsePostingPatchInput(body: unknown): PostingPatchInputResult {
     }
   }
 
+  const hasCompanyId = Object.hasOwn(record, "companyId");
   const hasCompanyName = Object.hasOwn(record, "companyName");
   const hasPositionTitle = Object.hasOwn(record, "positionTitle");
   const hasOriginalText = Object.hasOwn(record, "originalText");
@@ -387,6 +417,7 @@ function parsePostingPatchInput(body: unknown): PostingPatchInputResult {
   const hasUserConfirmedDetails = Object.hasOwn(record, "userConfirmedDetails");
 
   if (
+    !hasCompanyId &&
     !hasCompanyName &&
     !hasPositionTitle &&
     !hasOriginalText &&
@@ -394,6 +425,13 @@ function parsePostingPatchInput(body: unknown): PostingPatchInputResult {
     !hasUserConfirmedDetails
   ) {
     return { ok: false, error: "Provide at least one field to update" };
+  }
+
+  let companyId: number | null = null;
+  if (hasCompanyId && record.companyId !== null) {
+    const parsed = parsePositiveIntId(String(record.companyId));
+    if (parsed === null) return { ok: false, error: "Invalid companyId" };
+    companyId = parsed;
   }
 
   let companyName: string | null = null;
@@ -447,6 +485,8 @@ function parsePostingPatchInput(body: unknown): PostingPatchInputResult {
     ok: true,
     hasCompanyName,
     companyName,
+    hasCompanyId,
+    companyId,
     hasPositionTitle,
     positionTitle,
     hasOriginalText,
@@ -506,9 +546,13 @@ async function listPostings(
       }
     }
 
-    const allPostings = result.rows.map((row) =>
-      formatPosting(row, assessmentMap.get(row.id) ?? null, jobMap.get(row.id) ?? null),
-    );
+    const allCompanies = await listOwnerCompanyNames(client, accountId);
+    const allPostings = result.rows.map((row) => ({
+      ...formatPosting(row, assessmentMap.get(row.id) ?? null, jobMap.get(row.id) ?? null),
+      companyCloseMatches: row.company_name
+        ? findCloseCompanyMatches(row.company_name, allCompanies, row.company_id ?? undefined)
+        : [],
+    }));
 
     const counts = {
       all: allPostings.length,
@@ -593,16 +637,38 @@ async function createPosting(
 
   const session = await runWithSession(request, (_client, accountId) =>
     withTransaction(async (tx) => {
+      let resolvedCompanyId: number | null = input.companyId;
+      let resolvedCompanyName: string | null = input.companyName;
+      let companyCloseMatches: CompanyCloseMatch[] = [];
+
+      if (resolvedCompanyId !== null) {
+        const compRes = await tx.query<{ id: number; name: string }>(
+          `SELECT id, name FROM companies WHERE id = $1 AND owner_id = $2`,
+          [resolvedCompanyId, accountId],
+        );
+        if (!compRes.rows[0]) {
+          return { kind: "company_not_found" as const };
+        }
+        resolvedCompanyName = resolvedCompanyName ?? compRes.rows[0].name;
+      } else if (resolvedCompanyName) {
+        const linked = await findOrCreateCompanyByName(tx, accountId, resolvedCompanyName);
+        resolvedCompanyId = linked.company.id;
+        companyCloseMatches = linked.closeMatches;
+      }
+
       const result = await tx.query<PostingRow>(
-        `INSERT INTO job_postings (owner_id, original_text, source_url, company_name, position_title)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO job_postings (owner_id, original_text, source_url, company_id, company_name, position_title)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING ${POSTING_COLUMNS}`,
-        [accountId, input.originalText, input.sourceUrl, input.companyName, input.positionTitle],
+        [accountId, input.originalText, input.sourceUrl, resolvedCompanyId, resolvedCompanyName, input.positionTitle],
       );
-      const row = result.rows[0];
+      const row = result.rows[0]!;
       const jobId = await enqueuePostingAssessmentJob(tx, accountId, row.id);
       const activeJob = jobId !== null ? await loadJobWithAiState(tx, accountId, jobId, { pool: getPool() }) : null;
-      return formatPosting(row, null, activeJob);
+      return {
+        kind: "ok" as const,
+        posting: { ...formatPosting(row, null, activeJob), companyCloseMatches },
+      };
     }),
   );
 
@@ -610,10 +676,14 @@ async function createPosting(
     sendJson(response, 401, { error: "Sign in first" });
     return;
   }
+  if (session.result.kind === "company_not_found") {
+    sendJson(response, 400, { error: "Selected company not found." });
+    return;
+  }
 
   wakeSharedBackgroundWorker();
-  sendJson(response, 201, session.result, {
-    Location: `/api/postings/${session.result.id}`,
+  sendJson(response, 201, session.result.posting, {
+    Location: `/api/postings/${session.result.posting.id}`,
   });
 }
 
@@ -635,7 +705,20 @@ async function getPostingById(
     if (!row) return null;
     const assessment = await loadAssessmentWithCriteria(client, accountId, postingId);
     const activeJob = await loadLatestJobForPosting(client, accountId, postingId);
-    return formatPosting(row, assessment, activeJob);
+    const appRes = await client.query<{ id: number }>(
+      `SELECT id FROM applications WHERE posting_id = $1 AND owner_id = $2 LIMIT 1`,
+      [postingId, accountId],
+    );
+    let companyCloseMatches: CompanyCloseMatch[] = [];
+    if (row.company_name) {
+      const allCompanies = await listOwnerCompanyNames(client, accountId);
+      companyCloseMatches = findCloseCompanyMatches(row.company_name, allCompanies, row.company_id ?? undefined);
+    }
+    return {
+      ...formatPosting(row, assessment, activeJob),
+      applicationId: appRes.rows[0]?.id ?? null,
+      companyCloseMatches,
+    };
   });
 
   if (!session.authenticated) {
@@ -666,10 +749,37 @@ async function updatePostingById(
   const postingId = parsePositiveIntId(rawId);
   const session = await runWithSession(request, (_client, accountId) =>
     withTransaction(async (tx) => {
-      if (postingId === null) return null;
+      if (postingId === null) return { kind: "not_found" as const };
+
+      let resolvedHasCompanyId = input.hasCompanyId;
+      let resolvedCompanyId: number | null = input.companyId;
+      let resolvedHasCompanyName = input.hasCompanyName;
+      let resolvedCompanyName: string | null = input.companyName;
+      let companyCloseMatches: CompanyCloseMatch[] = [];
+
+      if (input.hasCompanyId && input.companyId !== null) {
+        const compRes = await tx.query<{ id: number; name: string }>(
+          `SELECT id, name FROM companies WHERE id = $1 AND owner_id = $2`,
+          [input.companyId, accountId],
+        );
+        if (!compRes.rows[0]) {
+          return { kind: "company_not_found" as const };
+        }
+        if (!resolvedHasCompanyName) {
+          resolvedHasCompanyName = true;
+          resolvedCompanyName = compRes.rows[0].name;
+        }
+      } else if (!input.hasCompanyId && input.hasCompanyName && input.companyName) {
+        const linked = await findOrCreateCompanyByName(tx, accountId, input.companyName);
+        resolvedHasCompanyId = true;
+        resolvedCompanyId = linked.company.id;
+        companyCloseMatches = linked.closeMatches;
+      }
+
       const result = await tx.query<PostingRow>(
         `UPDATE job_postings
-         SET company_name = CASE WHEN $3::boolean THEN $4::text ELSE company_name END,
+         SET company_id = CASE WHEN $13::boolean THEN $14::integer ELSE company_id END,
+             company_name = CASE WHEN $3::boolean THEN $4::text ELSE company_name END,
              position_title = CASE WHEN $5::boolean THEN $6::text ELSE position_title END,
              original_text = CASE WHEN $7::boolean THEN $8::text ELSE original_text END,
              is_complete_override = CASE WHEN $9::boolean THEN $10::boolean ELSE is_complete_override END,
@@ -679,8 +789,8 @@ async function updatePostingById(
         [
           postingId,
           accountId,
-          input.hasCompanyName,
-          input.companyName,
+          resolvedHasCompanyName,
+          resolvedCompanyName,
           input.hasPositionTitle,
           input.positionTitle,
           input.hasOriginalText,
@@ -689,10 +799,12 @@ async function updatePostingById(
           input.isCompleteOverride,
           input.hasUserConfirmedDetails,
           input.hasUserConfirmedDetails ? JSON.stringify(input.userConfirmedDetails) : null,
+          resolvedHasCompanyId,
+          resolvedCompanyId,
         ],
       );
       const row = result.rows[0];
-      if (!row) return null;
+      if (!row) return { kind: "not_found" as const };
 
       let wake = false;
       if (row.applied_at === null && row.passed_at === null) {
@@ -708,9 +820,26 @@ async function updatePostingById(
         }
       }
 
+      if (companyCloseMatches.length === 0 && row.company_name) {
+        const allCompanies = await listOwnerCompanyNames(tx, accountId);
+        companyCloseMatches = findCloseCompanyMatches(row.company_name, allCompanies, row.company_id ?? undefined);
+      }
+
       const assessment = await loadAssessmentWithCriteria(tx, accountId, postingId);
       const activeJob = await loadLatestJobForPosting(tx, accountId, postingId);
-      return { posting: formatPosting(row, assessment, activeJob), wake };
+      const appRes = await tx.query<{ id: number }>(
+        `SELECT id FROM applications WHERE posting_id = $1 AND owner_id = $2 LIMIT 1`,
+        [postingId, accountId],
+      );
+      return {
+        kind: "ok" as const,
+        posting: {
+          ...formatPosting(row, assessment, activeJob),
+          applicationId: appRes.rows[0]?.id ?? null,
+          companyCloseMatches,
+        },
+        wake,
+      };
     }),
   );
 
@@ -718,7 +847,11 @@ async function updatePostingById(
     sendJson(response, 401, { error: "Sign in first" });
     return;
   }
-  if (!session.result) {
+  if (session.result.kind === "company_not_found") {
+    sendJson(response, 400, { error: "Selected company not found." });
+    return;
+  }
+  if (session.result.kind === "not_found") {
     sendJson(response, 404, { error: "Posting not found" });
     return;
   }
@@ -746,6 +879,83 @@ export async function handlePostingMarkApplied(
   }
 
   const postingId = parsePositiveIntId(rawId);
+  let body: Record<string, unknown> = {};
+  const contentLength = Number(request.headers["content-length"] ?? "0");
+  if (isJsonContentType(request) || contentLength > 0) {
+    if (!isJsonContentType(request)) {
+      sendJson(response, 415, { error: "Expected application/json" });
+      return;
+    }
+    const bodyRes = await readJsonBody(request);
+    if (!bodyRes.ok) {
+      sendJson(response, bodyRes.status, { error: bodyRes.error });
+      return;
+    }
+    if (typeof bodyRes.body !== "object" || bodyRes.body === null || Array.isArray(bodyRes.body)) {
+      sendJson(response, 400, { error: "Expected a JSON object" });
+      return;
+    }
+    body = bodyRes.body as Record<string, unknown>;
+  }
+
+  let appliedAtIso: string | null = null;
+  if (body.appliedAt !== undefined && body.appliedAt !== null && body.appliedAt !== "") {
+    if (typeof body.appliedAt !== "string") {
+      sendJson(response, 400, { error: "appliedAt must be an ISO date/time string." });
+      return;
+    }
+    const parsedDate = new Date(body.appliedAt);
+    if (Number.isNaN(parsedDate.getTime())) {
+      sendJson(response, 400, { error: "Invalid appliedAt timestamp." });
+      return;
+    }
+    appliedAtIso = parsedDate.toISOString();
+  }
+
+  const cvVersionId =
+    body.cvVersionId === undefined || body.cvVersionId === null || body.cvVersionId === ""
+      ? null
+      : parsePositiveIntId(String(body.cvVersionId));
+  if (body.cvVersionId !== undefined && body.cvVersionId !== null && body.cvVersionId !== "" && cvVersionId === null) {
+    sendJson(response, 400, { error: "Invalid cvVersionId." });
+    return;
+  }
+
+  const coverLetterVersionId =
+    body.coverLetterVersionId === undefined || body.coverLetterVersionId === null || body.coverLetterVersionId === ""
+      ? null
+      : parsePositiveIntId(String(body.coverLetterVersionId));
+  if (
+    body.coverLetterVersionId !== undefined &&
+    body.coverLetterVersionId !== null &&
+    body.coverLetterVersionId !== "" &&
+    coverLetterVersionId === null
+  ) {
+    sendJson(response, 400, { error: "Invalid coverLetterVersionId." });
+    return;
+  }
+
+  const overrideCompanyName =
+    body.companyName !== undefined && body.companyName !== null
+      ? parseOptionalMetadataText(body.companyName, "companyName")
+      : { ok: true as const, value: null };
+  if (!overrideCompanyName.ok) {
+    sendJson(response, 400, { error: overrideCompanyName.error });
+    return;
+  }
+  const overridePositionTitle =
+    body.positionTitle !== undefined && body.positionTitle !== null
+      ? parseOptionalMetadataText(body.positionTitle, "positionTitle")
+      : { ok: true as const, value: null };
+  if (!overridePositionTitle.ok) {
+    sendJson(response, 400, { error: overridePositionTitle.error });
+    return;
+  }
+  const overrideSummary =
+    typeof body.summary === "string" && body.summary.trim().length > 0
+      ? body.summary.trim().slice(0, 4000)
+      : null;
+
   const session = await runWithSession(request, async (_client, accountId) => {
     const txOut = await withTransaction(async (tx) => {
       if (postingId === null) return { kind: "not_found" as const };
@@ -756,15 +966,81 @@ export async function handlePostingMarkApplied(
       if (!checkRes.rows[0]) return { kind: "not_found" as const };
       if (checkRes.rows[0].passed_at !== null) return { kind: "passed" as const };
 
+      if (cvVersionId !== null) {
+        const cvCheck = await validateSubmittedVersion(tx, accountId, postingId, cvVersionId, "cv");
+        if (!cvCheck.ok) return { kind: "invalid_version" as const, error: cvCheck.error };
+      }
+      if (coverLetterVersionId !== null) {
+        const clCheck = await validateSubmittedVersion(
+          tx,
+          accountId,
+          postingId,
+          coverLetterVersionId,
+          "cover_letter",
+        );
+        if (!clCheck.ok) return { kind: "invalid_version" as const, error: clCheck.error };
+      }
+
       const updated = await tx.query<PostingRow>(
         `UPDATE job_postings
-         SET applied_at = COALESCE(applied_at, CURRENT_TIMESTAMP)
+         SET applied_at = COALESCE($3::timestamptz, applied_at, CURRENT_TIMESTAMP)
          WHERE id = $1 AND owner_id = $2
          RETURNING ${POSTING_COLUMNS}`,
-        [postingId, accountId],
+        [postingId, accountId, appliedAtIso],
       );
       const row = updated.rows[0];
       if (!row) return { kind: "not_found" as const };
+
+      const snapshotCompanyName = overrideCompanyName.value ?? row.company_name ?? "Unknown company";
+      const snapshotPositionTitle = overridePositionTitle.value ?? row.position_title ?? "Unknown position";
+      const snapshotSummary = overrideSummary ?? row.summary?.trim().slice(0, 4000) ?? null;
+
+      let companyId = row.company_id;
+      if (companyId === null && snapshotCompanyName !== "Unknown company") {
+        const linked = await findOrCreateCompanyByName(tx, accountId, snapshotCompanyName);
+        companyId = linked.company.id;
+        await tx.query(
+          `UPDATE job_postings SET company_id = $3, company_name = COALESCE(company_name, $4) WHERE id = $1 AND owner_id = $2`,
+          [postingId, accountId, companyId, snapshotCompanyName],
+        );
+        row.company_id = companyId;
+      }
+
+      const appRes = await tx.query<{ id: number }>(
+        `INSERT INTO applications (
+            owner_id, posting_id, company_id, applied_at,
+            company_name, position_title, posting_summary,
+            submitted_cv_version_id, submitted_cover_letter_version_id
+         )
+         VALUES ($1, $2, $3, $4::timestamptz, $5, $6, $7, $8, $9)
+         ON CONFLICT (posting_id, owner_id) DO UPDATE SET
+            company_id = COALESCE(EXCLUDED.company_id, applications.company_id),
+            applied_at = COALESCE($10::timestamptz, applications.applied_at),
+            company_name = EXCLUDED.company_name,
+            position_title = EXCLUDED.position_title,
+            posting_summary = COALESCE(EXCLUDED.posting_summary, applications.posting_summary),
+            submitted_cv_version_id = CASE WHEN $11::boolean THEN EXCLUDED.submitted_cv_version_id ELSE applications.submitted_cv_version_id END,
+            submitted_cover_letter_version_id = CASE WHEN $12::boolean THEN EXCLUDED.submitted_cover_letter_version_id ELSE applications.submitted_cover_letter_version_id END,
+            cv_deleted_at = CASE WHEN $11::boolean AND EXCLUDED.submitted_cv_version_id IS NOT NULL THEN NULL ELSE applications.cv_deleted_at END,
+            cover_letter_deleted_at = CASE WHEN $12::boolean AND EXCLUDED.submitted_cover_letter_version_id IS NOT NULL THEN NULL ELSE applications.cover_letter_deleted_at END,
+            updated_at = CURRENT_TIMESTAMP
+         RETURNING id`,
+        [
+          accountId,
+          postingId,
+          companyId,
+          row.applied_at!.toISOString(),
+          snapshotCompanyName,
+          snapshotPositionTitle,
+          snapshotSummary,
+          cvVersionId,
+          coverLetterVersionId,
+          appliedAtIso,
+          Object.hasOwn(body, "cvVersionId"),
+          Object.hasOwn(body, "coverLetterVersionId"),
+        ],
+      );
+      const applicationId = appRes.rows[0]!.id;
 
       const jobsRes = await tx.query<{ ai_request_attempt_id: string | null }>(
         `UPDATE background_jobs
@@ -790,7 +1066,12 @@ export async function handlePostingMarkApplied(
 
       const assessment = await loadAssessmentWithCriteria(tx, accountId, postingId);
       const activeJob = await loadLatestJobForPosting(tx, accountId, postingId);
-      return { kind: "ok" as const, posting: formatPosting(row, assessment, activeJob), attemptIds };
+      const application = await loadApplicationById(tx, accountId, applicationId);
+      return {
+        kind: "ok" as const,
+        posting: { ...formatPosting(row, assessment, activeJob), applicationId, application },
+        attemptIds,
+      };
     });
 
     if (txOut.kind === "ok" && txOut.attemptIds.length > 0) {
@@ -811,6 +1092,10 @@ export async function handlePostingMarkApplied(
   }
   if (session.result.kind === "passed") {
     sendJson(response, 409, { error: "Reopen this passed posting before marking it applied." });
+    return;
+  }
+  if (session.result.kind === "invalid_version") {
+    sendJson(response, 400, { error: session.result.error });
     return;
   }
   sendJson(response, 200, session.result.posting);
@@ -939,7 +1224,20 @@ export async function handlePostingReopen(
     if (!row) return null;
     const assessment = await loadAssessmentWithCriteria(client, accountId, postingId);
     const activeJob = await loadLatestJobForPosting(client, accountId, postingId);
-    return formatPosting(row, assessment, activeJob);
+    const appRes = await client.query<{ id: number }>(
+      `SELECT id FROM applications WHERE posting_id = $1 AND owner_id = $2 LIMIT 1`,
+      [postingId, accountId],
+    );
+    let companyCloseMatches: CompanyCloseMatch[] = [];
+    if (row.company_name) {
+      const allCompanies = await listOwnerCompanyNames(client, accountId);
+      companyCloseMatches = findCloseCompanyMatches(row.company_name, allCompanies, row.company_id ?? undefined);
+    }
+    return {
+      ...formatPosting(row, assessment, activeJob),
+      applicationId: appRes.rows[0]?.id ?? null,
+      companyCloseMatches,
+    };
   });
 
   if (!session.authenticated) {

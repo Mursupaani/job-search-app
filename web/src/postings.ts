@@ -89,8 +89,15 @@ export interface JobAiRequestSummary {
 
 export interface BackgroundJobView {
   id: number;
-  jobType: "posting_assessment" | "cv_extract";
+  jobType:
+    | "posting_assessment"
+    | "cv_extract"
+    | "cv_draft"
+    | "cover_letter_draft"
+    | "consistency_check"
+    | "company_summary";
   postingId: number | null;
+  companyId?: number | null;
   uploadedFileId: number | null;
   status: string;
   aiRequestAttemptId: string | null;
@@ -113,12 +120,21 @@ export interface PostingViewCounts {
   staleCount: number;
 }
 
+export interface CompanyCloseMatch {
+  id: number;
+  name: string;
+  reason: "normalized_match" | "contains" | "similar_name";
+}
+
 export interface SavedPosting {
   id: number;
   originalText: string;
   sourceUrl: string | null;
+  companyId?: number | null;
   companyName: string | null;
   positionTitle: string | null;
+  applicationId?: number | null;
+  companyCloseMatches?: CompanyCloseMatch[];
   createdAt: string;
   appliedAt?: string | null;
   passedAt?: string | null;

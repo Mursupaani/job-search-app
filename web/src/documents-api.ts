@@ -241,19 +241,40 @@ export async function changeDocumentLanguage(
   return { status: "ok" };
 }
 
+export interface DocumentVersionSummaryItem {
+  id: number;
+  versionNumber: number;
+  source: string;
+  language: DocumentLanguage;
+  createdAt: string;
+  isSubmitted: boolean;
+}
+
+export async function listDocumentVersions(
+  documentId: number,
+): Promise<{ status: "ok"; versions: DocumentVersionSummaryItem[] } | { status: "unauthenticated" } | { status: "error"; message: string }> {
+  const res = await fetch(`/api/documents/${documentId}/versions`, { credentials: "same-origin" });
+  if (res.status === 401) return { status: "unauthenticated" };
+  const body = (await res.json().catch(() => ({}))) as { versions?: DocumentVersionSummaryItem[]; error?: string };
+  if (!res.ok) {
+    return { status: "error", message: body.error ?? "Could not load document versions." };
+  }
+  return { status: "ok", versions: body.versions ?? [] };
+}
+
 export async function deleteDocument(
   documentId: number,
-): Promise<{ status: "ok" } | { status: "unauthenticated" } | { status: "error"; message: string }> {
+): Promise<{ status: "ok"; preservedSubmittedVersions: number } | { status: "unauthenticated" } | { status: "error"; message: string }> {
   const res = await fetch(`/api/documents/${documentId}`, {
     method: "DELETE",
     credentials: "same-origin",
   });
   if (res.status === 401) return { status: "unauthenticated" };
+  const body = (await res.json().catch(() => ({}))) as { preservedSubmittedVersions?: number; error?: string };
   if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
     return { status: "error", message: body.error ?? "Could not delete document." };
   }
-  return { status: "ok" };
+  return { status: "ok", preservedSubmittedVersions: body.preservedSubmittedVersions ?? 0 };
 }
 
 export async function updateDefaultTemplate(

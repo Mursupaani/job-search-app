@@ -15,13 +15,15 @@ import { getPool, type QueryExecutor } from "./db.ts";
 import { isJsonContentType, parsePositiveIntId, readJsonBody } from "./http-request.ts";
 import { applySecurityHeaders, logServerError, sendJson } from "./http-response.ts";
 import { isSameOriginRequest, readSessionToken, runWithSession } from "./local-session.ts";
+import { enqueueCompanySummaryJob } from "./companies.ts";
 import { enqueuePostingAssessmentJob } from "./posting-assessments.ts";
 
 export interface JobRow {
   id: number;
   owner_id: number;
-  job_type: "posting_assessment" | "cv_extract" | "cv_draft" | "cover_letter_draft" | "consistency_check";
+  job_type: "posting_assessment" | "cv_extract" | "cv_draft" | "cover_letter_draft" | "consistency_check" | "company_summary";
   posting_id: number | null;
+  company_id?: number | null;
   uploaded_file_id: number | null;
   status: string;
   ai_request_attempt_id: string | null;
@@ -36,8 +38,9 @@ export interface JobRow {
 
 export interface JobPublicView {
   id: number;
-  jobType: "posting_assessment" | "cv_extract" | "cv_draft" | "cover_letter_draft" | "consistency_check";
+  jobType: "posting_assessment" | "cv_extract" | "cv_draft" | "cover_letter_draft" | "consistency_check" | "company_summary";
   postingId: number | null;
+  companyId: number | null;
   uploadedFileId: number | null;
   status: string;
   aiRequestAttemptId: string | null;
@@ -56,6 +59,7 @@ export function serializeJobRow(row: JobRow, aiRequest?: AiRequestPublicState | 
     id: row.id,
     jobType: row.job_type,
     postingId: row.posting_id,
+    companyId: row.company_id ?? null,
     uploadedFileId: row.uploaded_file_id,
     status: row.status,
     aiRequestAttemptId: row.ai_request_attempt_id,
@@ -77,7 +81,7 @@ export async function loadJobWithAiState(
   deps: GatewayDeps = {},
 ): Promise<JobPublicView | null> {
   const res = await db.query<JobRow>(
-    `SELECT id, owner_id, job_type, posting_id, uploaded_file_id, status,
+    `SELECT id, owner_id, job_type, posting_id, company_id, uploaded_file_id, status,
             ai_request_attempt_id, result_summary, error_message, run_after,
             attempts, created_at, updated_at, completed_at
      FROM background_jobs
@@ -158,7 +162,8 @@ export async function handleJobsRequest(
           jobTypeParam === "cv_extract" ||
           jobTypeParam === "cv_draft" ||
           jobTypeParam === "cover_letter_draft" ||
-          jobTypeParam === "consistency_check"
+          jobTypeParam === "consistency_check" ||
+          jobTypeParam === "company_summary"
         ) {
           params.push(jobTypeParam);
           clauses.push(`job_type = $${params.length}`);
@@ -276,8 +281,14 @@ export async function handleJobsRequest(
       }
 
       if (action === "retry") {
+        if (job.job_type === "company_summary" && job.company_id !== null && job.company_id !== undefined) {
+          const newJobId = await enqueueCompanySummaryJob(db, accountId, job.company_id);
+          wakeSharedBackgroundWorker();
+          const updated = await loadJobWithAiState(db, accountId, newJobId, gatewayDeps);
+          return { kind: "ok" as const, job: updated! };
+        }
         if (job.job_type !== "posting_assessment" || job.posting_id === null) {
-          return { kind: "error" as const, status: 400, error: "Only posting assessment jobs can be retried from here." };
+          return { kind: "error" as const, status: 400, error: "Only posting assessment and company summary jobs can be retried from here." };
         }
         const newJobId = await enqueuePostingAssessmentJob(db, accountId, job.posting_id);
         if (newJobId === null) {
