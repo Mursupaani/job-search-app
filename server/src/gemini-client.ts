@@ -32,6 +32,8 @@ export interface GeminiGenerateRequest {
   contents: GeminiContentMessage[];
   maxOutputTokens: number;
   systemInstruction?: string;
+  responseMimeType?: "application/json";
+  responseJsonSchema?: Record<string, unknown>;
 }
 
 export interface GeminiUsageMetadata {
@@ -183,6 +185,14 @@ export async function listSupportedModels(
   return { ok: true, models };
 }
 
+function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 /**
  * Calls POST /v1beta/models/{model}:generateContent with top-level `store: false`,
  * `x-goog-api-key` header, explicit timeout, and strictly 0 automatic retries.
@@ -196,15 +206,40 @@ export async function generateContent(
     return { outcome: "terminal_client_error", errorCode: "INVALID_MODEL_ID" };
   }
 
+  if (request.responseMimeType !== undefined && request.responseMimeType !== "application/json") {
+    return { outcome: "terminal_client_error", errorCode: "INVALID_RESPONSE_MIME_TYPE" };
+  }
+  if (request.responseJsonSchema !== undefined) {
+    if (request.responseMimeType !== "application/json") {
+      return { outcome: "terminal_client_error", errorCode: "INVALID_RESPONSE_SCHEMA" };
+    }
+    if (!isPlainJsonObject(request.responseJsonSchema)) {
+      return { outcome: "terminal_client_error", errorCode: "INVALID_RESPONSE_SCHEMA" };
+    }
+    try {
+      JSON.stringify(request.responseJsonSchema);
+    } catch {
+      return { outcome: "terminal_client_error", errorCode: "INVALID_RESPONSE_SCHEMA" };
+    }
+  }
+
   const fetchFn = deps.fetchFn ?? fetch;
   const baseUrl = (deps.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
   const timeoutMs = deps.timeoutMs ?? DEFAULT_GENERATE_TIMEOUT_MS;
 
+  const generationConfig: Record<string, unknown> = {
+    maxOutputTokens: Math.max(1, Math.min(65_536, Math.trunc(request.maxOutputTokens))),
+  };
+  if (request.responseMimeType !== undefined) {
+    generationConfig.responseMimeType = request.responseMimeType;
+  }
+  if (request.responseJsonSchema !== undefined) {
+    generationConfig.responseJsonSchema = request.responseJsonSchema;
+  }
+
   const body: Record<string, unknown> = {
     contents: request.contents,
-    generationConfig: {
-      maxOutputTokens: Math.max(1, Math.min(65_536, Math.trunc(request.maxOutputTokens))),
-    },
+    generationConfig,
     store: false,
   };
   if (request.systemInstruction && request.systemInstruction.trim() !== "") {

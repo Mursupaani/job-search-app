@@ -96,6 +96,8 @@ export interface CanonicalPayloadInput {
   systemInstruction: string;
   promptText: string;
   maxOutputTokens: number;
+  responseMimeType?: "application/json";
+  responseJsonSchema?: Record<string, unknown>;
 }
 
 const GENERIC_STOP_TOKENS = new Set([
@@ -468,18 +470,42 @@ export function serializeConfirmedProfileForAi(
   return { skills, facts };
 }
 
+function canonicalizeJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalizeJsonValue);
+  }
+  if (typeof value === "object" && value !== null) {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const entry = (value as Record<string, unknown>)[key];
+      if (entry !== undefined) {
+        sorted[key] = canonicalizeJsonValue(entry);
+      }
+    }
+    return sorted;
+  }
+  return value;
+}
+
 /** Builds a canonical JSON payload and its SHA-256 digest for restart-safe confirmation binding. */
 export function buildCanonicalRedactedPayload(input: CanonicalPayloadInput): {
   canonicalJson: string;
   payloadHash: Buffer;
 } {
-  const canonicalJson = JSON.stringify({
+  const payload: Record<string, unknown> = {
     maxOutputTokens: Math.trunc(input.maxOutputTokens),
     modelId: input.modelId,
     promptText: input.promptText,
-    systemInstruction: input.systemInstruction,
-    taskType: input.taskType,
-  });
+  };
+  if (input.responseJsonSchema !== undefined) {
+    payload.responseJsonSchema = canonicalizeJsonValue(input.responseJsonSchema);
+  }
+  if (input.responseMimeType !== undefined) {
+    payload.responseMimeType = input.responseMimeType;
+  }
+  payload.systemInstruction = input.systemInstruction;
+  payload.taskType = input.taskType;
+  const canonicalJson = JSON.stringify(payload);
   return {
     canonicalJson,
     payloadHash: sha256Buffer(canonicalJson),
@@ -487,7 +513,18 @@ export function buildCanonicalRedactedPayload(input: CanonicalPayloadInput): {
 }
 
 /** Rough conservative token estimate for input reservation (UTF-8 bytes / 3 + overhead). */
-export function estimateInputTokens(systemInstruction: string, promptText: string): number {
-  const bytes = Buffer.byteLength(systemInstruction, "utf8") + Buffer.byteLength(promptText, "utf8");
+export function estimateInputTokens(
+  systemInstruction: string,
+  promptText: string,
+  responseJsonSchema?: Record<string, unknown>,
+): number {
+  const schemaBytes =
+    responseJsonSchema !== undefined
+      ? Buffer.byteLength(JSON.stringify(responseJsonSchema), "utf8")
+      : 0;
+  const bytes =
+    Buffer.byteLength(systemInstruction, "utf8") +
+    Buffer.byteLength(promptText, "utf8") +
+    schemaBytes;
   return Math.max(1, Math.ceil(bytes / 3) + 16);
 }

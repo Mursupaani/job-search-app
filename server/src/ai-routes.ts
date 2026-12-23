@@ -446,7 +446,10 @@ export async function handleAiRequest(
           if (!resolved.ok) {
             return { status: resolved.status, body: { error: resolved.error } };
           }
-          if (resolved.state.status === "confirmed") {
+          if (
+            resolved.state.status === "confirmed" &&
+            resolved.state.taskType === "gateway_test"
+          ) {
             const dispatched = await claimAndDispatchById(attemptId);
             return { status: 200, body: { request: dispatched ?? resolved.state } };
           }
@@ -487,8 +490,11 @@ export async function handleAiRequest(
           if (!confirmed.ok) {
             return { status: confirmed.status, body: { error: confirmed.error } };
           }
-          const dispatched = await claimAndDispatchById(attemptId);
-          return { status: 200, body: { request: dispatched ?? confirmed.state } };
+          if (confirmed.state.taskType === "gateway_test") {
+            const dispatched = await claimAndDispatchById(attemptId);
+            return { status: 200, body: { request: dispatched ?? confirmed.state } };
+          }
+          return { status: 200, body: { request: confirmed.state } };
         }
 
         if (action === "cancel") {
@@ -503,6 +509,12 @@ export async function handleAiRequest(
           const owned = await getAiRequestState(account.accountId, attemptId);
           if (!owned) {
             return { status: 404, body: { error: "AI request not found." } };
+          }
+          if (owned.taskType !== "gateway_test") {
+            return {
+              status: 409,
+              body: { error: "Only gateway_test requests can be dispatched directly." },
+            };
           }
           const dispatched = await claimAndDispatchById(attemptId);
           return { status: 200, body: { request: dispatched ?? owned } };
