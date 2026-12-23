@@ -1,7 +1,21 @@
 # Run the local HTTPS app stack
 
-With Docker running, configure a local gitignored `.env` file from
-[`.env.example`](../.env.example) and generate a local PostgreSQL password:
+With Docker running, start the persistent app stack from the repository root:
+
+```sh
+bash scripts/dev.sh
+```
+
+This creates a local gitignored `.env` (mode `0600`) with generated
+`POSTGRES_PASSWORD` and `AI_KEY_ENCRYPTION_KEY` values if one does not exist
+yet, starts Docker Compose (`postgres` -> `migrate` -> `app`), seeds both a
+fictional admin account (`fictional-pilot`) and a fictional member account
+(`fictional-member`) on first run, and exports the active public TLS
+certificate path. Re-run `bash scripts/dev.sh --reset-passwords` to rotate the
+disposable passwords and revoke existing sessions for those seeded accounts.
+
+To configure `.env` manually instead (for example, to supply a Paid Tier
+`GEMINI_API_KEY`), copy [`.env.example`](../.env.example):
 
 ```sh
 cp .env.example .env
@@ -12,7 +26,7 @@ openssl rand -hex 32 # paste into AI_KEY_ENCRYPTION_KEY
 # Paste your Paid Tier key into GEMINI_API_KEY (bootstrapped once encrypted into PostgreSQL)
 ```
 
-Start the persistent Docker Compose stack from the repository root:
+Start the persistent Docker Compose stack manually from the repository root:
 
 ```sh
 docker compose up --build --wait
@@ -43,14 +57,27 @@ curl -i --cacert "$job_search_tls_dir/cert.pem" https://127.0.0.1:3000/auth/sess
 
 Expect `200` with `{"status":"ok"}` and `{"authenticated":false}`, respectively.
 
-## Seed a fictional account and open in a browser
+## Seed fictional accounts and open in a browser
 
-Fictional test fixtures stay outside the `app` image. Seed a disposable
-fictional account from the separate `seed-fictional-account` service (under
-`profiles: ["seed"]`, built from `app-tests`):
+Fictional test fixtures stay outside the `app` image. `bash scripts/dev.sh`
+generates disposable passwords locally and passes them over stdin to the
+separate `seed-fictional-account` service (under `profiles: ["seed"]`, built
+from `app-tests`) so passwords are never written to container logs. To invoke
+it manually:
 
 ```sh
-docker compose run --rm --build seed-fictional-account
+admin_pw=$(openssl rand -hex 18)
+member_pw=$(openssl rand -hex 18)
+printf '{"adminPassword":"%s","memberPassword":"%s"}\n' "$admin_pw" "$member_pw" | \
+  docker compose run --rm -T --build seed-fictional-account
+```
+
+It idempotently creates both `fictional-pilot` (admin) and `fictional-member`
+(member) with pre-filled fictional profiles. Pass `--reset-passwords` to rotate
+their disposable passwords and revoke their active sessions:
+
+```sh
+bash scripts/dev.sh --reset-passwords
 ```
 
 Trust the exported `$job_search_tls_dir/cert.pem` certificate for HTTPS in your
@@ -116,16 +143,17 @@ and the React shell CSP and assets.
 ## Try a disposable browser session without `.env`
 
 If you want a one-off ephemeral stack without creating `.env` or keeping a
-volume, stop the Compose stack if it occupies port 3000 and run:
+volume, stop the persistent Compose stack if it occupies port 3000 and run:
 
 ```sh
-bash db/test-postgresql.sh --browser-app
+bash scripts/dev.sh --ephemeral
 ```
 
-This starts a disposable PostgreSQL container and `app` container, seeds one
-disposable fictional account from an external `app-tests` container, prints the
-certificate path and credentials, and tears down all containers and the
-certificate when you press Enter.
+This starts an isolated Docker Compose project (`postgres` -> `migrate` ->
+`app`), seeds both fictional accounts (`fictional-pilot` and
+`fictional-member`) from an external `app-tests` container, prints the
+certificate path and credentials, and tears down all ephemeral containers,
+volumes, and the certificate when you press Enter.
 
 ## Save and reopen a posting over local HTTPS
 

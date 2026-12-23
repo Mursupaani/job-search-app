@@ -120,11 +120,14 @@ for retired_path in /auth/check-form /auth/check-form.js /auth/signed-in; do
     fi
 done
 
-seed_output=$(compose run --rm --build seed-fictional-account)
-fictional_username=$(printf '%s\n' "$seed_output" | awk -F': ' '/^Fictional username: / { print $2; exit }')
-fictional_password=$(printf '%s\n' "$seed_output" | awk -F': ' '/^Disposable password: / { print $2; exit }')
-if [[ ! "$fictional_username" =~ ^[a-z0-9-]+$ || ! "$fictional_password" =~ ^[A-Za-z0-9_-]+$ ]]; then
-    echo "Failed to parse seeded fictional account credentials." >&2
+fictional_username="fictional-pilot"
+member_username="fictional-member"
+fictional_password=$(openssl rand -hex 18)
+member_password=$(openssl rand -hex 18)
+seed_output=$(printf '{"adminPassword":"%s","memberPassword":"%s"}\n' "$fictional_password" "$member_password" | \
+    compose run --rm -T --build seed-fictional-account)
+if [[ "$seed_output" != *'Seeded admin account: fictional-pilot'* ]] || [[ "$seed_output" != *'Seeded member account: fictional-member'* ]]; then
+    echo "Unexpected seed output: $seed_output" >&2
     exit 1
 fi
 
@@ -166,6 +169,58 @@ created_body=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert.pem" \
     "https://127.0.0.1:3000${posting_location}")
 if [[ "$created_body" != *'Fictional Compose persistence check'* ]]; then
     echo "Expected saved posting body before restart." >&2
+    exit 1
+fi
+
+member_sign_in_status=$(printf '{"identifier":"%s","password":"%s"}' "$member_username" "$member_password" | \
+    curl --silent --show-error --cacert "$tmp_dir/cert.pem" \
+        --cookie-jar "$tmp_dir/member-cookies.txt" \
+        --output /dev/null --write-out '%{http_code}' \
+        -H 'Origin: https://127.0.0.1:3000' \
+        -H 'Content-Type: application/json' \
+        --data-binary @- \
+        https://127.0.0.1:3000/auth/sign-in)
+if [[ "$member_sign_in_status" != "204" ]]; then
+    echo "Expected 204 on member sign-in, got $member_sign_in_status" >&2
+    exit 1
+fi
+
+member_session=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    --cookie "$tmp_dir/member-cookies.txt" \
+    https://127.0.0.1:3000/auth/session)
+if [[ "$member_session" != *'"authenticated":true'* ]] || [[ "$member_session" != *'"role":"member"'* ]]; then
+    echo "Expected member session with role member, got: $member_session" >&2
+    exit 1
+fi
+
+member_profile=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    --cookie "$tmp_dir/member-cookies.txt" \
+    https://127.0.0.1:3000/api/profile)
+if [[ "$member_profile" != *'"displayName":"Mika Example"'* ]]; then
+    echo "Expected seeded fictional member profile, got: $member_profile" >&2
+    exit 1
+fi
+
+cross_account_status=$(curl --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    --cookie "$tmp_dir/member-cookies.txt" \
+    --output /dev/null --write-out '%{http_code}' \
+    "https://127.0.0.1:3000${posting_location}")
+if [[ "$cross_account_status" != "404" ]]; then
+    echo "Expected 404 when member accesses admin posting, got $cross_account_status" >&2
+    exit 1
+fi
+
+second_seed=$(printf '{}\n' | compose run --rm -T seed-fictional-account)
+if [[ "$second_seed" != *'Admin account already exists: fictional-pilot'* ]] || [[ "$second_seed" != *'Member account already exists: fictional-member'* ]]; then
+    echo "Expected idempotent re-seed output, got: $second_seed" >&2
+    exit 1
+fi
+
+admin_session_after_reseed=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    --cookie "$tmp_dir/cookies.txt" \
+    https://127.0.0.1:3000/auth/session)
+if [[ "$admin_session_after_reseed" != *'"authenticated":true'* ]]; then
+    echo "Expected admin session to stay active after idempotent re-seed, got: $admin_session_after_reseed" >&2
     exit 1
 fi
 
@@ -265,5 +320,78 @@ reopened_ai_req=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert-afte
     "https://127.0.0.1:3000/api/ai/requests/${ai_attempt_id}")
 if [[ "$reopened_ai_req" != *'"status":"awaiting_preview"'* ]] || [[ "$reopened_ai_req" != *'Fictional restart preview check'* ]]; then
     echo "Expected pending AI preview to persist across restart without dispatching, got: $reopened_ai_req" >&2
+    exit 1
+fi
+
+new_admin_password=$(openssl rand -hex 18)
+new_member_password=$(openssl rand -hex 18)
+reset_output=$(printf '{"adminPassword":"%s","memberPassword":"%s"}\n' "$new_admin_password" "$new_member_password" | \
+    compose run --rm -T seed-fictional-account node tests/fictional-account.ts --reset-passwords)
+if [[ "$reset_output" != *'Reset password for admin account: fictional-pilot'* ]] || [[ "$reset_output" != *'Reset password for member account: fictional-member'* ]]; then
+    echo "Unexpected --reset-passwords output: $reset_output" >&2
+    exit 1
+fi
+
+session_after_reset=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+    --cookie "$tmp_dir/cookies.txt" \
+    https://127.0.0.1:3000/auth/session)
+if [[ "$session_after_reset" != '{"authenticated":false}' ]]; then
+    echo "Expected admin session to be revoked after --reset-passwords, got: $session_after_reset" >&2
+    exit 1
+fi
+
+member_session_after_reset=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+    --cookie "$tmp_dir/member-cookies.txt" \
+    https://127.0.0.1:3000/auth/session)
+if [[ "$member_session_after_reset" != '{"authenticated":false}' ]]; then
+    echo "Expected member session to be revoked after --reset-passwords, got: $member_session_after_reset" >&2
+    exit 1
+fi
+
+old_admin_sign_in_status=$(printf '{"identifier":"%s","password":"%s"}' "$fictional_username" "$fictional_password" | \
+    curl --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+        --output /dev/null --write-out '%{http_code}' \
+        -H 'Origin: https://127.0.0.1:3000' \
+        -H 'Content-Type: application/json' \
+        --data-binary @- \
+        https://127.0.0.1:3000/auth/sign-in)
+if [[ "$old_admin_sign_in_status" != "401" ]]; then
+    echo "Expected 401 signing in with old admin password after reset, got $old_admin_sign_in_status" >&2
+    exit 1
+fi
+
+old_member_sign_in_status=$(printf '{"identifier":"%s","password":"%s"}' "$member_username" "$member_password" | \
+    curl --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+        --output /dev/null --write-out '%{http_code}' \
+        -H 'Origin: https://127.0.0.1:3000' \
+        -H 'Content-Type: application/json' \
+        --data-binary @- \
+        https://127.0.0.1:3000/auth/sign-in)
+if [[ "$old_member_sign_in_status" != "401" ]]; then
+    echo "Expected 401 signing in with old member password after reset, got $old_member_sign_in_status" >&2
+    exit 1
+fi
+
+reset_sign_in_status=$(printf '{"identifier":"%s","password":"%s"}' "$fictional_username" "$new_admin_password" | \
+    curl --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+        --output /dev/null --write-out '%{http_code}' \
+        -H 'Origin: https://127.0.0.1:3000' \
+        -H 'Content-Type: application/json' \
+        --data-binary @- \
+        https://127.0.0.1:3000/auth/sign-in)
+if [[ "$reset_sign_in_status" != "204" ]]; then
+    echo "Expected 204 signing in with rotated admin password, got $reset_sign_in_status" >&2
+    exit 1
+fi
+
+reset_member_sign_in_status=$(printf '{"identifier":"%s","password":"%s"}' "$member_username" "$new_member_password" | \
+    curl --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+        --output /dev/null --write-out '%{http_code}' \
+        -H 'Origin: https://127.0.0.1:3000' \
+        -H 'Content-Type: application/json' \
+        --data-binary @- \
+        https://127.0.0.1:3000/auth/sign-in)
+if [[ "$reset_member_sign_in_status" != "204" ]]; then
+    echo "Expected 204 signing in with rotated member password, got $reset_member_sign_in_status" >&2
     exit 1
 fi
