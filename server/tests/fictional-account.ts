@@ -222,9 +222,8 @@ interface FictionalSeedSpec {
   email: string;
   role: "admin" | "member";
   roleLabel: string;
-  usernameLabel: string;
-  emailLabel: string;
-  passwordLabel: string;
+  roleKey: "admin" | "member";
+  stdinField: "adminPassword" | "memberPassword";
   seedProfile: (client: Client, accountId: number) => Promise<void>;
 }
 
@@ -234,9 +233,8 @@ const FICTIONAL_ACCOUNTS: FictionalSeedSpec[] = [
     email: "Fictional.Pilot@Example.test",
     role: "admin",
     roleLabel: "Admin",
-    usernameLabel: "Fictional username",
-    emailLabel: "Fictional email",
-    passwordLabel: "Disposable password",
+    roleKey: "admin",
+    stdinField: "adminPassword",
     seedProfile: seedFictionalProfile,
   },
   {
@@ -244,15 +242,53 @@ const FICTIONAL_ACCOUNTS: FictionalSeedSpec[] = [
     email: "Fictional.Member@Example.test",
     role: "member",
     roleLabel: "Member",
-    usernameLabel: "Fictional member username",
-    emailLabel: "Fictional member email",
-    passwordLabel: "Fictional member password",
+    roleKey: "member",
+    stdinField: "memberPassword",
     seedProfile: seedFictionalMemberProfile,
   },
 ];
 
+export interface EnsureFictionalAccountsOptions {
+  resetPasswords?: boolean;
+  adminPassword?: string;
+  memberPassword?: string;
+}
+
+const MAX_STDIN_BYTES = 4096;
+
+function validateSeedPassword(value: string | undefined, field: string): string {
+  if (typeof value !== "string" || value.length < 16 || value.length > 256) {
+    throw new Error(
+      `Missing or invalid ${field} on stdin (expected 16-256 characters). Run bash scripts/dev.sh or pipe {"adminPassword":"...","memberPassword":"..."} on stdin.`,
+    );
+  }
+  return value;
+}
+
+async function readStdinJsonObject(): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  for await (const chunk of process.stdin) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    totalBytes += buffer.length;
+    if (totalBytes > MAX_STDIN_BYTES) {
+      throw new Error(`Stdin payload exceeds ${MAX_STDIN_BYTES} bytes.`);
+    }
+    chunks.push(buffer);
+  }
+  const text = Buffer.concat(chunks).toString("utf8").trim();
+  if (text.length === 0) {
+    return {};
+  }
+  const parsed: unknown = JSON.parse(text);
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Expected a JSON object on stdin.");
+  }
+  return parsed as Record<string, unknown>;
+}
+
 export async function ensureFictionalAccounts(
-  options: { resetPasswords?: boolean } = {},
+  options: EnsureFictionalAccountsOptions = {},
 ): Promise<string[]> {
   const lines: string[] = [];
   const client = new Client({ connectionTimeoutMillis: 5000 });
@@ -265,8 +301,9 @@ export async function ensureFictionalAccounts(
           "SELECT id FROM accounts WHERE username = $1",
           [spec.username],
         );
+        const supplied = spec.role === "admin" ? options.adminPassword : options.memberPassword;
         if (existing.rows.length === 0) {
-          const password = randomBytes(24).toString("base64url");
+          const password = validateSeedPassword(supplied, spec.stdinField);
           const passwordHash = await hashPassword(password);
           const inserted = await client.query<{ id: number }>(
             "INSERT INTO accounts (username, sign_in_email, password_hash, role) VALUES ($1, $2, $3, $4) RETURNING id",
@@ -274,13 +311,9 @@ export async function ensureFictionalAccounts(
           );
           await spec.seedProfile(client, inserted.rows[0].id);
           await client.query("COMMIT");
-          lines.push(
-            `${spec.usernameLabel}: ${spec.username}`,
-            `${spec.emailLabel}: ${spec.email}`,
-            `${spec.passwordLabel}: ${password}`,
-          );
+          lines.push(`Seeded ${spec.roleKey} account: ${spec.username} (${spec.email})`);
         } else if (options.resetPasswords) {
-          const password = randomBytes(24).toString("base64url");
+          const password = validateSeedPassword(supplied, spec.stdinField);
           const passwordHash = await hashPassword(password);
           const accountId = existing.rows[0].id;
           await client.query(
@@ -289,11 +322,7 @@ export async function ensureFictionalAccounts(
           );
           await client.query("DELETE FROM sessions WHERE account_id = $1", [accountId]);
           await client.query("COMMIT");
-          lines.push(
-            `${spec.usernameLabel}: ${spec.username}`,
-            `${spec.emailLabel}: ${spec.email}`,
-            `${spec.passwordLabel}: ${password}`,
-          );
+          lines.push(`Reset password for ${spec.roleKey} account: ${spec.username} (${spec.email})`);
         } else {
           await client.query("COMMIT");
           lines.push(
@@ -320,6 +349,22 @@ if (import.meta.main) {
     console.error("Usage: node tests/fictional-account.ts [--reset-passwords]");
     process.exit(1);
   }
-  const outputLines = await ensureFictionalAccounts({ resetPasswords });
+  if (process.stdin.isTTY) {
+    console.error(
+      'Run bash scripts/dev.sh or pipe {"adminPassword":"...","memberPassword":"..."} on stdin.',
+    );
+    process.exit(1);
+  }
+  let payload: Record<string, unknown>;
+  try {
+    payload = await readStdinJsonObject();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Invalid JSON input on stdin.";
+    console.error(message);
+    process.exit(1);
+  }
+  const adminPassword = typeof payload.adminPassword === "string" ? payload.adminPassword : undefined;
+  const memberPassword = typeof payload.memberPassword === "string" ? payload.memberPassword : undefined;
+  const outputLines = await ensureFictionalAccounts({ resetPasswords, adminPassword, memberPassword });
   console.log(outputLines.join("\n"));
 }

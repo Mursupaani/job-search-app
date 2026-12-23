@@ -59,12 +59,17 @@ Expect `200` with `{"status":"ok"}` and `{"authenticated":false}`, respectively.
 
 ## Seed fictional accounts and open in a browser
 
-Fictional test fixtures stay outside the `app` image. `bash scripts/dev.sh` runs
-the separate `seed-fictional-account` service automatically; to invoke it
-manually (under `profiles: ["seed"]`, built from `app-tests`):
+Fictional test fixtures stay outside the `app` image. `bash scripts/dev.sh`
+generates disposable passwords locally and passes them over stdin to the
+separate `seed-fictional-account` service (under `profiles: ["seed"]`, built
+from `app-tests`) so passwords are never written to container logs. To invoke
+it manually:
 
 ```sh
-docker compose run --rm --build seed-fictional-account
+admin_pw=$(openssl rand -hex 18)
+member_pw=$(openssl rand -hex 18)
+printf '{"adminPassword":"%s","memberPassword":"%s"}\n' "$admin_pw" "$member_pw" | \
+  docker compose run --rm -T --build seed-fictional-account
 ```
 
 It idempotently creates both `fictional-pilot` (admin) and `fictional-member`

@@ -54,6 +54,23 @@ fi
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 
+print_seeded_credentials() {
+    local seed_output=$1
+    local admin_password=$2
+    local member_password=$3
+    printf '%s\n' "$seed_output"
+    if [[ "$seed_output" == *"Seeded admin account:"* || "$seed_output" == *"Reset password for admin account:"* ]]; then
+        printf 'Fictional username: fictional-pilot\n'
+        printf 'Fictional email: Fictional.Pilot@Example.test\n'
+        printf 'Disposable password: %s\n' "$admin_password"
+    fi
+    if [[ "$seed_output" == *"Seeded member account:"* || "$seed_output" == *"Reset password for member account:"* ]]; then
+        printf 'Fictional member username: fictional-member\n'
+        printf 'Fictional member email: Fictional.Member@Example.test\n'
+        printf 'Fictional member password: %s\n' "$member_password"
+    fi
+}
+
 if [[ "$ephemeral" == true ]]; then
     cert_dir=$(mktemp -d)
     project_suffix=$(printf '%s' "${cert_dir##*/}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9-')
@@ -74,7 +91,11 @@ if [[ "$ephemeral" == true ]]; then
         exit 1
     fi
 
-    docker compose --env-file /dev/null run --rm --build seed-fictional-account
+    admin_password=$(openssl rand -hex 18)
+    member_password=$(openssl rand -hex 18)
+    seed_output=$(printf '{"adminPassword":"%s","memberPassword":"%s"}\n' "$admin_password" "$member_password" | \
+        docker compose --env-file /dev/null run --rm -T --build seed-fictional-account)
+    print_seeded_credentials "$seed_output" "$admin_password" "$member_password"
     docker compose --env-file /dev/null exec -T app cat /tmp/job-search-tls/cert.pem > "$cert_dir/cert.pem"
 
     printf 'Public certificate: %s\n' "$cert_dir/cert.pem"
@@ -101,11 +122,16 @@ else
 
     docker compose up --build --wait
 
+    admin_password=$(openssl rand -hex 18)
+    member_password=$(openssl rand -hex 18)
     if [[ "$reset_passwords" == true ]]; then
-        docker compose run --rm --build seed-fictional-account node tests/fictional-account.ts --reset-passwords
+        seed_output=$(printf '{"adminPassword":"%s","memberPassword":"%s"}\n' "$admin_password" "$member_password" | \
+            docker compose run --rm -T --build seed-fictional-account node tests/fictional-account.ts --reset-passwords)
     else
-        docker compose run --rm --build seed-fictional-account
+        seed_output=$(printf '{"adminPassword":"%s","memberPassword":"%s"}\n' "$admin_password" "$member_password" | \
+            docker compose run --rm -T --build seed-fictional-account)
     fi
+    print_seeded_credentials "$seed_output" "$admin_password" "$member_password"
 
     cert_dir=$(mktemp -d)
     docker compose exec -T app cat /tmp/job-search-tls/cert.pem > "$cert_dir/cert.pem"

@@ -120,17 +120,14 @@ for retired_path in /auth/check-form /auth/check-form.js /auth/signed-in; do
     fi
 done
 
-seed_output=$(compose run --rm --build seed-fictional-account)
-fictional_username=$(printf '%s\n' "$seed_output" | awk -F': ' '/^Fictional username: / { print $2; exit }')
-fictional_password=$(printf '%s\n' "$seed_output" | awk -F': ' '/^Disposable password: / { print $2; exit }')
-member_username=$(printf '%s\n' "$seed_output" | awk -F': ' '/^Fictional member username: / { print $2; exit }')
-member_password=$(printf '%s\n' "$seed_output" | awk -F': ' '/^Fictional member password: / { print $2; exit }')
-if [[ ! "$fictional_username" =~ ^[a-z0-9-]+$ || ! "$fictional_password" =~ ^[A-Za-z0-9_-]+$ ]]; then
-    echo "Failed to parse seeded fictional admin account credentials." >&2
-    exit 1
-fi
-if [[ ! "$member_username" =~ ^[a-z0-9-]+$ || ! "$member_password" =~ ^[A-Za-z0-9_-]+$ ]]; then
-    echo "Failed to parse seeded fictional member account credentials." >&2
+fictional_username="fictional-pilot"
+member_username="fictional-member"
+fictional_password=$(openssl rand -hex 18)
+member_password=$(openssl rand -hex 18)
+seed_output=$(printf '{"adminPassword":"%s","memberPassword":"%s"}\n' "$fictional_password" "$member_password" | \
+    compose run --rm -T --build seed-fictional-account)
+if [[ "$seed_output" != *'Seeded admin account: fictional-pilot'* ]] || [[ "$seed_output" != *'Seeded member account: fictional-member'* ]]; then
+    echo "Unexpected seed output: $seed_output" >&2
     exit 1
 fi
 
@@ -213,7 +210,7 @@ if [[ "$cross_account_status" != "404" ]]; then
     exit 1
 fi
 
-second_seed=$(compose run --rm seed-fictional-account)
+second_seed=$(printf '{}\n' | compose run --rm -T seed-fictional-account)
 if [[ "$second_seed" != *'Admin account already exists: fictional-pilot'* ]] || [[ "$second_seed" != *'Member account already exists: fictional-member'* ]]; then
     echo "Expected idempotent re-seed output, got: $second_seed" >&2
     exit 1
@@ -326,10 +323,12 @@ if [[ "$reopened_ai_req" != *'"status":"awaiting_preview"'* ]] || [[ "$reopened_
     exit 1
 fi
 
-reset_output=$(compose run --rm seed-fictional-account node tests/fictional-account.ts --reset-passwords)
-new_admin_password=$(printf '%s\n' "$reset_output" | awk -F': ' '/^Disposable password: / { print $2; exit }')
-if [[ ! "$new_admin_password" =~ ^[A-Za-z0-9_-]+$ ]]; then
-    echo "Failed to parse rotated admin password after --reset-passwords." >&2
+new_admin_password=$(openssl rand -hex 18)
+new_member_password=$(openssl rand -hex 18)
+reset_output=$(printf '{"adminPassword":"%s","memberPassword":"%s"}\n' "$new_admin_password" "$new_member_password" | \
+    compose run --rm -T seed-fictional-account node tests/fictional-account.ts --reset-passwords)
+if [[ "$reset_output" != *'Reset password for admin account: fictional-pilot'* ]] || [[ "$reset_output" != *'Reset password for member account: fictional-member'* ]]; then
+    echo "Unexpected --reset-passwords output: $reset_output" >&2
     exit 1
 fi
 
@@ -350,5 +349,17 @@ reset_sign_in_status=$(printf '{"identifier":"%s","password":"%s"}' "$fictional_
         https://127.0.0.1:3000/auth/sign-in)
 if [[ "$reset_sign_in_status" != "204" ]]; then
     echo "Expected 204 signing in with rotated admin password, got $reset_sign_in_status" >&2
+    exit 1
+fi
+
+reset_member_sign_in_status=$(printf '{"identifier":"%s","password":"%s"}' "$member_username" "$new_member_password" | \
+    curl --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+        --output /dev/null --write-out '%{http_code}' \
+        -H 'Origin: https://127.0.0.1:3000' \
+        -H 'Content-Type: application/json' \
+        --data-binary @- \
+        https://127.0.0.1:3000/auth/sign-in)
+if [[ "$reset_member_sign_in_status" != "204" ]]; then
+    echo "Expected 204 signing in with rotated member password, got $reset_member_sign_in_status" >&2
     exit 1
 fi
