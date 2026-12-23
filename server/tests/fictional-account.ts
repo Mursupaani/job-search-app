@@ -280,7 +280,12 @@ async function readStdinJsonObject(): Promise<Record<string, unknown>> {
   if (text.length === 0) {
     return {};
   }
-  const parsed: unknown = JSON.parse(text);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error("Invalid JSON input on stdin.");
+  }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("Expected a JSON object on stdin.");
   }
@@ -294,9 +299,9 @@ export async function ensureFictionalAccounts(
   const client = new Client({ connectionTimeoutMillis: 5000 });
   try {
     await client.connect();
-    for (const spec of FICTIONAL_ACCOUNTS) {
-      await client.query("BEGIN");
-      try {
+    await client.query("BEGIN");
+    try {
+      for (const spec of FICTIONAL_ACCOUNTS) {
         const existing = await client.query<{ id: number }>(
           "SELECT id FROM accounts WHERE username = $1",
           [spec.username],
@@ -310,7 +315,6 @@ export async function ensureFictionalAccounts(
             [spec.username, spec.email, passwordHash, spec.role],
           );
           await spec.seedProfile(client, inserted.rows[0].id);
-          await client.query("COMMIT");
           lines.push(`Seeded ${spec.roleKey} account: ${spec.username} (${spec.email})`);
         } else if (options.resetPasswords) {
           const password = validateSeedPassword(supplied, spec.stdinField);
@@ -321,18 +325,17 @@ export async function ensureFictionalAccounts(
             [passwordHash, accountId],
           );
           await client.query("DELETE FROM sessions WHERE account_id = $1", [accountId]);
-          await client.query("COMMIT");
           lines.push(`Reset password for ${spec.roleKey} account: ${spec.username} (${spec.email})`);
         } else {
-          await client.query("COMMIT");
           lines.push(
             `${spec.roleLabel} account already exists: ${spec.username} (re-run with --reset-passwords to rotate its disposable password)`,
           );
         }
-      } catch (error) {
-        await client.query("ROLLBACK").catch(() => undefined);
-        throw error;
       }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
     }
     return lines;
   } finally {

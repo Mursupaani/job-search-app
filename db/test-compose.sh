@@ -340,6 +340,38 @@ if [[ "$session_after_reset" != '{"authenticated":false}' ]]; then
     exit 1
 fi
 
+member_session_after_reset=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+    --cookie "$tmp_dir/member-cookies.txt" \
+    https://127.0.0.1:3000/auth/session)
+if [[ "$member_session_after_reset" != '{"authenticated":false}' ]]; then
+    echo "Expected member session to be revoked after --reset-passwords, got: $member_session_after_reset" >&2
+    exit 1
+fi
+
+old_admin_sign_in_status=$(printf '{"identifier":"%s","password":"%s"}' "$fictional_username" "$fictional_password" | \
+    curl --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+        --output /dev/null --write-out '%{http_code}' \
+        -H 'Origin: https://127.0.0.1:3000' \
+        -H 'Content-Type: application/json' \
+        --data-binary @- \
+        https://127.0.0.1:3000/auth/sign-in)
+if [[ "$old_admin_sign_in_status" != "401" ]]; then
+    echo "Expected 401 signing in with old admin password after reset, got $old_admin_sign_in_status" >&2
+    exit 1
+fi
+
+old_member_sign_in_status=$(printf '{"identifier":"%s","password":"%s"}' "$member_username" "$member_password" | \
+    curl --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+        --output /dev/null --write-out '%{http_code}' \
+        -H 'Origin: https://127.0.0.1:3000' \
+        -H 'Content-Type: application/json' \
+        --data-binary @- \
+        https://127.0.0.1:3000/auth/sign-in)
+if [[ "$old_member_sign_in_status" != "401" ]]; then
+    echo "Expected 401 signing in with old member password after reset, got $old_member_sign_in_status" >&2
+    exit 1
+fi
+
 reset_sign_in_status=$(printf '{"identifier":"%s","password":"%s"}' "$fictional_username" "$new_admin_password" | \
     curl --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
         --output /dev/null --write-out '%{http_code}' \
