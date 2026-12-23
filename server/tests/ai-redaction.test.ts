@@ -4,6 +4,7 @@ import {
   applySpanResolutions,
   buildCanonicalRedactedPayload,
   buildKnownRedactionEntities,
+  estimateInputTokens,
   redactFreeText,
   serializeConfirmedProfileForAi,
 } from "../src/ai-redaction.ts";
@@ -219,4 +220,122 @@ test("redactFreeText never flags partial tokens inside its own [REDACTED_*] plac
   assert.equal(redacted.redactedText.includes("Project Address Tracker"), false);
   assert.deepEqual(redacted.uncertainSpans, []);
   assert.equal(redacted.needsCleanExcerpt, false);
+});
+
+test("buildCanonicalRedactedPayload binds responseMimeType/responseJsonSchema with sorted keys and estimateInputTokens accounts for schema", () => {
+  const base = buildCanonicalRedactedPayload({
+    taskType: "posting_assessment",
+    modelId: "gemini-2.5-flash",
+    systemInstruction: "Return JSON.",
+    promptText: "Assess posting.",
+    maxOutputTokens: 256,
+  });
+
+  // Backward compatibility: omitting optional fields omits those keys from canonical JSON.
+  assert.equal(base.canonicalJson.includes("responseMimeType"), false);
+  assert.equal(base.canonicalJson.includes("responseJsonSchema"), false);
+
+  const schemaA = {
+    type: "object",
+    required: ["outcome", "skills"],
+    properties: {
+      skills: {
+        type: "array",
+        items: { type: "object", properties: { name: { type: "string" }, level: { type: "string" } } },
+      },
+      outcome: { type: "string" },
+    },
+  };
+  const schemaB = {
+    properties: {
+      outcome: { type: "string" },
+      skills: {
+        items: { properties: { level: { type: "string" }, name: { type: "string" } }, type: "object" },
+        type: "array",
+      },
+    },
+    required: ["outcome", "skills"],
+    type: "object",
+  };
+  const schemaChanged = {
+    ...schemaA,
+    required: ["outcome"],
+  };
+
+  const withSchemaA = buildCanonicalRedactedPayload({
+    taskType: "posting_assessment",
+    modelId: "gemini-2.5-flash",
+    systemInstruction: "Return JSON.",
+    promptText: "Assess posting.",
+    maxOutputTokens: 256,
+    responseMimeType: "application/json",
+    responseJsonSchema: schemaA,
+  });
+  const withSchemaB = buildCanonicalRedactedPayload({
+    taskType: "posting_assessment",
+    modelId: "gemini-2.5-flash",
+    systemInstruction: "Return JSON.",
+    promptText: "Assess posting.",
+    maxOutputTokens: 256,
+    responseMimeType: "application/json",
+    responseJsonSchema: schemaB,
+  });
+  const withSchemaChanged = buildCanonicalRedactedPayload({
+    taskType: "posting_assessment",
+    modelId: "gemini-2.5-flash",
+    systemInstruction: "Return JSON.",
+    promptText: "Assess posting.",
+    maxOutputTokens: 256,
+    responseMimeType: "application/json",
+    responseJsonSchema: schemaChanged,
+  });
+
+  assert.notDeepEqual(base.payloadHash, withSchemaA.payloadHash);
+  assert.equal(withSchemaA.canonicalJson, withSchemaB.canonicalJson);
+  assert.deepEqual(withSchemaA.payloadHash, withSchemaB.payloadHash);
+  assert.notDeepEqual(withSchemaA.payloadHash, withSchemaChanged.payloadHash);
+
+  const tokensWithoutSchema = estimateInputTokens("Return JSON.", "Assess posting.");
+  const tokensWithSchema = estimateInputTokens("Return JSON.", "Assess posting.", schemaA);
+  assert.ok(tokensWithSchema > tokensWithoutSchema);
+  const expectedSchemaBytes = Buffer.byteLength(JSON.stringify(schemaA), "utf8");
+  const expectedTotalBytes =
+    Buffer.byteLength("Return JSON.", "utf8") +
+    Buffer.byteLength("Assess posting.", "utf8") +
+    expectedSchemaBytes;
+  assert.equal(tokensWithSchema, Math.max(1, Math.ceil(expectedTotalBytes / 3) + 16));
+
+  // Own "__proto__" keys preserved in JSON must not mutate prototypes or collapse hashes.
+  const protoStr = buildCanonicalRedactedPayload({
+    taskType: "posting_assessment",
+    modelId: "gemini-2.5-flash",
+    systemInstruction: "Return JSON.",
+    promptText: "Assess.",
+    maxOutputTokens: 64,
+    responseMimeType: "application/json",
+    responseJsonSchema: JSON.parse('{"__proto__":{"type":"string"},"a":1}') as Record<string, unknown>,
+  });
+  const protoNum = buildCanonicalRedactedPayload({
+    taskType: "posting_assessment",
+    modelId: "gemini-2.5-flash",
+    systemInstruction: "Return JSON.",
+    promptText: "Assess.",
+    maxOutputTokens: 64,
+    responseMimeType: "application/json",
+    responseJsonSchema: JSON.parse('{"__proto__":{"type":"number"},"a":1}') as Record<string, unknown>,
+  });
+  const withoutProto = buildCanonicalRedactedPayload({
+    taskType: "posting_assessment",
+    modelId: "gemini-2.5-flash",
+    systemInstruction: "Return JSON.",
+    promptText: "Assess.",
+    maxOutputTokens: 64,
+    responseMimeType: "application/json",
+    responseJsonSchema: { a: 1 },
+  });
+  assert.equal(protoStr.canonicalJson.includes('"__proto__"'), true);
+  assert.notEqual(protoStr.canonicalJson, protoNum.canonicalJson);
+  assert.notEqual(protoStr.canonicalJson, withoutProto.canonicalJson);
+  assert.notDeepEqual(protoStr.payloadHash, protoNum.payloadHash);
+  assert.notDeepEqual(protoStr.payloadHash, withoutProto.payloadHash);
 });

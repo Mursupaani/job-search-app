@@ -32,6 +32,8 @@ export interface GeminiGenerateRequest {
   contents: GeminiContentMessage[];
   maxOutputTokens: number;
   systemInstruction?: string;
+  responseMimeType?: "application/json";
+  responseJsonSchema?: Record<string, unknown>;
 }
 
 export interface GeminiUsageMetadata {
@@ -183,6 +185,49 @@ export async function listSupportedModels(
   return { ok: true, models };
 }
 
+/** Returns true when value is a non-null plain object (Object or null prototype), not an array. */
+export function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/** Validates and round-trips a JSON schema object, rejecting non-object or undefined serialization. */
+export function normalizeResponseJsonSchema(
+  schema: unknown,
+  maxBytes?: number,
+):
+  | { ok: true; schema: Record<string, unknown> }
+  | { ok: false; error: string } {
+  if (!isPlainJsonObject(schema)) {
+    return { ok: false, error: "responseJsonSchema must be a plain JSON object." };
+  }
+  let serialized: string | undefined;
+  try {
+    serialized = JSON.stringify(schema);
+  } catch {
+    return { ok: false, error: "responseJsonSchema must be JSON-serializable." };
+  }
+  if (typeof serialized !== "string") {
+    return { ok: false, error: "responseJsonSchema must serialize to a plain JSON object." };
+  }
+  if (maxBytes !== undefined && Buffer.byteLength(serialized, "utf8") > maxBytes) {
+    return { ok: false, error: `responseJsonSchema exceeds the ${Math.floor(maxBytes / 1024)} KiB limit.` };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(serialized);
+  } catch {
+    return { ok: false, error: "responseJsonSchema must serialize to a plain JSON object." };
+  }
+  if (!isPlainJsonObject(parsed)) {
+    return { ok: false, error: "responseJsonSchema must serialize to a plain JSON object." };
+  }
+  return { ok: true, schema: parsed };
+}
+
 /**
  * Calls POST /v1beta/models/{model}:generateContent with top-level `store: false`,
  * `x-goog-api-key` header, explicit timeout, and strictly 0 automatic retries.
@@ -196,15 +241,38 @@ export async function generateContent(
     return { outcome: "terminal_client_error", errorCode: "INVALID_MODEL_ID" };
   }
 
+  if (request.responseMimeType !== undefined && request.responseMimeType !== "application/json") {
+    return { outcome: "terminal_client_error", errorCode: "INVALID_RESPONSE_MIME_TYPE" };
+  }
+  let normalizedSchema: Record<string, unknown> | undefined;
+  if (request.responseJsonSchema !== undefined) {
+    if (request.responseMimeType !== "application/json") {
+      return { outcome: "terminal_client_error", errorCode: "INVALID_RESPONSE_SCHEMA" };
+    }
+    const normalized = normalizeResponseJsonSchema(request.responseJsonSchema);
+    if (!normalized.ok) {
+      return { outcome: "terminal_client_error", errorCode: "INVALID_RESPONSE_SCHEMA" };
+    }
+    normalizedSchema = normalized.schema;
+  }
+
   const fetchFn = deps.fetchFn ?? fetch;
   const baseUrl = (deps.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
   const timeoutMs = deps.timeoutMs ?? DEFAULT_GENERATE_TIMEOUT_MS;
 
+  const generationConfig: Record<string, unknown> = {
+    maxOutputTokens: Math.max(1, Math.min(65_536, Math.trunc(request.maxOutputTokens))),
+  };
+  if (request.responseMimeType !== undefined) {
+    generationConfig.responseMimeType = request.responseMimeType;
+  }
+  if (normalizedSchema !== undefined) {
+    generationConfig.responseJsonSchema = normalizedSchema;
+  }
+
   const body: Record<string, unknown> = {
     contents: request.contents,
-    generationConfig: {
-      maxOutputTokens: Math.max(1, Math.min(65_536, Math.trunc(request.maxOutputTokens))),
-    },
+    generationConfig,
     store: false,
   };
   if (request.systemInstruction && request.systemInstruction.trim() !== "") {

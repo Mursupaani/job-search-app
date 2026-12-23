@@ -190,3 +190,136 @@ test("generateContent classifies 429/503 as retryable_not_processed, 400/403 as 
   assert.equal(connectErrCalls, 1);
   assert.deepEqual(connectErrResult, { outcome: "retryable_not_processed", errorCode: "CONNECT_ERROR" });
 });
+
+test("generateContent forwards responseMimeType and responseJsonSchema, omits when unset, and rejects invalid combos locally", async () => {
+  const schema = {
+    type: "object",
+    properties: {
+      summary: { type: "string" },
+    },
+    required: ["summary"],
+  };
+
+  let capturedBodyWithSchema: Record<string, unknown> = {};
+  let callsWithSchema = 0;
+  const okResult = await generateContent(
+    "fictional-key-schema",
+    {
+      modelId: "gemini-2.5-flash",
+      contents: [{ role: "user", parts: [{ text: "Return JSON." }] }],
+      maxOutputTokens: 128,
+      responseMimeType: "application/json",
+      responseJsonSchema: schema,
+    },
+    {
+      fetchFn: async (_input, init) => {
+        callsWithSchema += 1;
+        capturedBodyWithSchema = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: '{"summary":"ok"}' }] }, finishReason: "STOP" }],
+            usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    },
+  );
+  assert.equal(okResult.outcome, "ok");
+  assert.equal(callsWithSchema, 1);
+  assert.equal(capturedBodyWithSchema.store, false);
+  assert.deepEqual(capturedBodyWithSchema.generationConfig, {
+    maxOutputTokens: 128,
+    responseMimeType: "application/json",
+    responseJsonSchema: schema,
+  });
+
+  // Omitting optional structured output fields keeps generationConfig unchanged.
+  let capturedBodyPlain: Record<string, unknown> = {};
+  await generateContent(
+    "fictional-key-plain",
+    {
+      modelId: "gemini-2.5-flash",
+      contents: [{ role: "user", parts: [{ text: "Plain text." }] }],
+      maxOutputTokens: 32,
+    },
+    {
+      fetchFn: async (_input, init) => {
+        capturedBodyPlain = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: "hi" }] }, finishReason: "STOP" }],
+            usageMetadata: { promptTokenCount: 2, candidatesTokenCount: 1, totalTokenCount: 3 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    },
+  );
+  assert.deepEqual(capturedBodyPlain.generationConfig, { maxOutputTokens: 32 });
+
+  // Invalid combos fail locally with 0 fetch calls.
+  let invalidCalls = 0;
+  const failFetch: typeof fetch = async () => {
+    invalidCalls += 1;
+    throw new Error("Should not call fetch");
+  };
+
+  const schemaWithoutMime = await generateContent(
+    "k",
+    {
+      modelId: "gemini-2.5-flash",
+      contents: [{ role: "user", parts: [{ text: "hi" }] }],
+      maxOutputTokens: 32,
+      responseJsonSchema: schema,
+    } as Parameters<typeof generateContent>[1],
+    { fetchFn: failFetch },
+  );
+  assert.deepEqual(schemaWithoutMime, {
+    outcome: "terminal_client_error",
+    errorCode: "INVALID_RESPONSE_SCHEMA",
+  });
+
+  const badMime = await generateContent(
+    "k",
+    {
+      modelId: "gemini-2.5-flash",
+      contents: [{ role: "user", parts: [{ text: "hi" }] }],
+      maxOutputTokens: 32,
+      responseMimeType: "text/plain",
+    } as unknown as Parameters<typeof generateContent>[1],
+    { fetchFn: failFetch },
+  );
+  assert.deepEqual(badMime, {
+    outcome: "terminal_client_error",
+    errorCode: "INVALID_RESPONSE_MIME_TYPE",
+  });
+
+  for (const badSchema of [
+    null,
+    [],
+    "not-an-object",
+    42,
+    { toJSON: () => "scalar" },
+    { toJSON: () => [] },
+    { toJSON: () => undefined },
+  ]) {
+    const res = await generateContent(
+      "k",
+      {
+        modelId: "gemini-2.5-flash",
+        contents: [{ role: "user", parts: [{ text: "hi" }] }],
+        maxOutputTokens: 32,
+        responseMimeType: "application/json",
+        responseJsonSchema: badSchema,
+      } as unknown as Parameters<typeof generateContent>[1],
+      { fetchFn: failFetch },
+    );
+    assert.deepEqual(res, {
+      outcome: "terminal_client_error",
+      errorCode: "INVALID_RESPONSE_SCHEMA",
+    });
+  }
+
+  assert.equal(invalidCalls, 0);
+});

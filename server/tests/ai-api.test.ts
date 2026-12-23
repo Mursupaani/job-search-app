@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Pool } from "pg";
 import { createFictionalAccount } from "./fictional-account.ts";
 
 const origin = "https://127.0.0.1:3000";
@@ -266,4 +267,193 @@ test("AI settings and admin AI APIs enforce auth, CSRF, admin 403, missing-price
     headers: { Cookie: adminCookie, Origin: origin },
     signal: AbortSignal.timeout(5000),
   });
+});
+
+test("ai-routes never auto-dispatch non-gateway_test requests on resolve-spans, confirm, or dispatch", async () => {
+  const member = await createFictionalAccount("fictional-ai-bg", "ai.bg@example.test", {
+    role: "member",
+  });
+  const memberCookie = await signIn(member.username, member.password);
+  const pool = new Pool({ max: 2, connectionTimeoutMillis: 5000 });
+  const createdIds: string[] = [];
+
+  try {
+    // Case 1: previewBeforeSend = false -> resolve-spans leaves posting_assessment in 'confirmed'
+    const disablePreview = await fetch(`${origin}/api/ai/settings`, {
+      method: "PUT",
+      headers: {
+        Cookie: memberCookie,
+        Origin: origin,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        assessmentModel: "gemini-2.5-flash",
+        draftingModel: "gemini-2.5-flash",
+        previewBeforeSend: false,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(disablePreview.status, 200);
+
+    const createNoPreview = await fetch(`${origin}/api/ai/requests`, {
+      method: "POST",
+      headers: {
+        Cookie: memberCookie,
+        Origin: origin,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        modelId: "gemini-2.5-flash",
+        promptText: "Ping @fictional_bg_one for test.",
+        maxOutputTokens: 16,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(createNoPreview.status, 201);
+    const req1 = (await createNoPreview.json()) as {
+      request: { attemptId: string; status: string; uncertainSpans?: Array<{ id: string }> };
+    };
+    createdIds.push(req1.request.attemptId);
+    assert.equal(req1.request.status, "needs_clean_excerpt");
+    await pool.query(
+      "UPDATE ai_requests SET task_type = 'posting_assessment' WHERE attempt_id = $1",
+      [req1.request.attemptId],
+    );
+
+    const resolveNoPreview = await fetch(
+      `${origin}/api/ai/requests/${req1.request.attemptId}/resolve-spans`,
+      {
+        method: "POST",
+        headers: {
+          Cookie: memberCookie,
+          Origin: origin,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          resolutions: [{ spanId: req1.request.uncertainSpans![0].id, action: "remove" }],
+        }),
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    assert.equal(resolveNoPreview.status, 200);
+    const resolved1 = (await resolveNoPreview.json()) as { request: { status: string } };
+    assert.equal(resolved1.request.status, "confirmed");
+
+    const directDispatch1 = await fetch(
+      `${origin}/api/ai/requests/${req1.request.attemptId}/dispatch`,
+      {
+        method: "POST",
+        headers: { Cookie: memberCookie, Origin: origin },
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    assert.equal(directDispatch1.status, 409);
+
+    // Case 2: previewBeforeSend = true -> resolve-spans -> send -> confirm leaves posting_assessment in 'confirmed'
+    const enablePreview = await fetch(`${origin}/api/ai/settings`, {
+      method: "PUT",
+      headers: {
+        Cookie: memberCookie,
+        Origin: origin,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        assessmentModel: "gemini-2.5-flash",
+        draftingModel: "gemini-2.5-flash",
+        previewBeforeSend: true,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(enablePreview.status, 200);
+
+    const createPreview = await fetch(`${origin}/api/ai/requests`, {
+      method: "POST",
+      headers: {
+        Cookie: memberCookie,
+        Origin: origin,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        modelId: "gemini-2.5-flash",
+        promptText: "Ping @fictional_bg_two for test.",
+        maxOutputTokens: 16,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(createPreview.status, 201);
+    const req2 = (await createPreview.json()) as {
+      request: { attemptId: string; status: string; uncertainSpans?: Array<{ id: string }> };
+    };
+    createdIds.push(req2.request.attemptId);
+    assert.equal(req2.request.status, "needs_clean_excerpt");
+    await pool.query(
+      "UPDATE ai_requests SET task_type = 'posting_assessment' WHERE attempt_id = $1",
+      [req2.request.attemptId],
+    );
+
+    const resolvePreview = await fetch(
+      `${origin}/api/ai/requests/${req2.request.attemptId}/resolve-spans`,
+      {
+        method: "POST",
+        headers: {
+          Cookie: memberCookie,
+          Origin: origin,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          resolutions: [{ spanId: req2.request.uncertainSpans![0].id, action: "remove" }],
+        }),
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    assert.equal(resolvePreview.status, 200);
+
+    const sendRes = await fetch(`${origin}/api/ai/requests/${req2.request.attemptId}/send`, {
+      method: "POST",
+      headers: { Cookie: memberCookie, Origin: origin },
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(sendRes.status, 200);
+    const sent2 = (await sendRes.json()) as {
+      request: { payloadHashHex?: string; confirmNonce?: string };
+    };
+    assert.ok(sent2.request.payloadHashHex);
+    assert.ok(sent2.request.confirmNonce);
+
+    const confirmRes = await fetch(`${origin}/api/ai/requests/${req2.request.attemptId}/confirm`, {
+      method: "POST",
+      headers: {
+        Cookie: memberCookie,
+        Origin: origin,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        payloadHashHex: sent2.request.payloadHashHex,
+        confirmNonce: sent2.request.confirmNonce,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(confirmRes.status, 200);
+    const confirmed2 = (await confirmRes.json()) as { request: { status: string } };
+    assert.equal(confirmed2.request.status, "confirmed");
+
+    const directDispatch2 = await fetch(
+      `${origin}/api/ai/requests/${req2.request.attemptId}/dispatch`,
+      {
+        method: "POST",
+        headers: { Cookie: memberCookie, Origin: origin },
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    assert.equal(directDispatch2.status, 409);
+  } finally {
+    for (const id of createdIds) {
+      await fetch(`${origin}/api/ai/requests/${id}/cancel`, {
+        method: "POST",
+        headers: { Cookie: memberCookie, Origin: origin },
+        signal: AbortSignal.timeout(5000),
+      }).catch(() => undefined);
+    }
+    await pool.end();
+  }
 });

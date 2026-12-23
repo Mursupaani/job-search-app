@@ -29,7 +29,12 @@ import {
   type UncertainSpan,
 } from "./ai-redaction.ts";
 import { getPool, withTransaction, type QueryExecutor } from "./db.ts";
-import { createGeminiClient, MODEL_ID_PATTERN, type GeminiClient } from "./gemini-client.ts";
+import {
+  createGeminiClient,
+  MODEL_ID_PATTERN,
+  normalizeResponseJsonSchema,
+  type GeminiClient,
+} from "./gemini-client.ts";
 import type { Pool } from "pg";
 
 export type AiTaskType =
@@ -65,11 +70,44 @@ export interface GatewayDeps {
   leaseDurationMs?: number;
 }
 
+const MAX_RESPONSE_JSON_SCHEMA_BYTES = 32_768;
+
+function validateStructuredOutputConfig(
+  responseMimeType: unknown,
+  responseJsonSchema: unknown,
+):
+  | { ok: true; responseMimeType?: "application/json"; responseJsonSchema?: Record<string, unknown> }
+  | { ok: false; error: string } {
+  if (responseMimeType !== undefined && responseMimeType !== "application/json") {
+    return { ok: false, error: "Unsupported responseMimeType." };
+  }
+  if (responseJsonSchema === undefined) {
+    return {
+      ok: true,
+      responseMimeType: responseMimeType === "application/json" ? "application/json" : undefined,
+    };
+  }
+  if (responseMimeType !== "application/json") {
+    return { ok: false, error: "responseJsonSchema requires responseMimeType 'application/json'." };
+  }
+  const normalized = normalizeResponseJsonSchema(responseJsonSchema, MAX_RESPONSE_JSON_SCHEMA_BYTES);
+  if (!normalized.ok) {
+    return normalized;
+  }
+  return {
+    ok: true,
+    responseMimeType: "application/json",
+    responseJsonSchema: normalized.schema,
+  };
+}
+
 interface StagedPayloadEnvelope {
   systemInstruction: string;
   promptText: string;
   keptSafeTexts: string[];
   includeConfirmedProfile: boolean;
+  responseMimeType?: "application/json";
+  responseJsonSchema?: Record<string, unknown>;
 }
 
 export interface AiRequestPublicState {
@@ -105,6 +143,8 @@ export interface AiRequestPublicState {
     promptText: string;
     maxOutputTokens: number;
     modelId: string;
+    responseMimeType?: "application/json";
+    responseJsonSchema?: Record<string, unknown>;
   } | null;
   uncertainSpans?: UncertainSpan[];
   autoRedactions?: number;
@@ -342,6 +382,26 @@ function encryptStagedEnvelope(
   );
 }
 
+function buildRedactedPreview(
+  envelope: Pick<StagedPayloadEnvelope, "systemInstruction" | "promptText" | "responseMimeType" | "responseJsonSchema">,
+  maxOutputTokens: number,
+  modelId: string,
+): NonNullable<AiRequestPublicState["redactedPreview"]> {
+  const preview: NonNullable<AiRequestPublicState["redactedPreview"]> = {
+    systemInstruction: envelope.systemInstruction,
+    promptText: envelope.promptText,
+    maxOutputTokens,
+    modelId,
+  };
+  if (envelope.responseMimeType !== undefined) {
+    preview.responseMimeType = envelope.responseMimeType;
+  }
+  if (envelope.responseJsonSchema !== undefined) {
+    preview.responseJsonSchema = envelope.responseJsonSchema;
+  }
+  return preview;
+}
+
 export interface CreateAiRequestInput {
   accountId: number;
   taskType: AiTaskType;
@@ -351,6 +411,8 @@ export interface CreateAiRequestInput {
   maxOutputTokens: number;
   includeConfirmedProfile?: boolean;
   requiresPreviewOverride?: boolean;
+  responseMimeType?: "application/json";
+  responseJsonSchema?: Record<string, unknown>;
 }
 
 export type CreateAiRequestResult =
@@ -376,6 +438,13 @@ export async function createAiRequest(
   }
   if (!MODEL_ID_PATTERN.test(input.modelId)) {
     return { ok: false, status: 400, error: "Invalid model ID." };
+  }
+  const structured = validateStructuredOutputConfig(
+    input.responseMimeType,
+    input.responseJsonSchema,
+  );
+  if (!structured.ok) {
+    return { ok: false, status: 400, error: structured.error };
   }
 
   const now = deps.now ? deps.now() : new Date();
@@ -407,8 +476,14 @@ export async function createAiRequest(
     systemInstruction: input.systemInstruction,
     promptText: redaction.redactedText,
     maxOutputTokens,
+    responseMimeType: structured.responseMimeType,
+    responseJsonSchema: structured.responseJsonSchema,
   });
-  const estimatedInputTokens = estimateInputTokens(input.systemInstruction, redaction.redactedText);
+  const estimatedInputTokens = estimateInputTokens(
+    input.systemInstruction,
+    redaction.redactedText,
+    structured.responseJsonSchema,
+  );
 
   const attemptId = randomUUID();
   const status: AiRequestStatus = redaction.needsCleanExcerpt
@@ -417,13 +492,21 @@ export async function createAiRequest(
       ? "awaiting_preview"
       : "confirmed";
 
+  const stagedEnvelope: StagedPayloadEnvelope = {
+    systemInstruction: input.systemInstruction,
+    promptText: redaction.redactedText,
+    keptSafeTexts: redaction.keptSafeTexts,
+    includeConfirmedProfile: Boolean(input.includeConfirmedProfile),
+  };
+  if (structured.responseMimeType !== undefined) {
+    stagedEnvelope.responseMimeType = structured.responseMimeType;
+  }
+  if (structured.responseJsonSchema !== undefined) {
+    stagedEnvelope.responseJsonSchema = structured.responseJsonSchema;
+  }
+
   const staged = encryptStagedEnvelope(
-    {
-      systemInstruction: input.systemInstruction,
-      promptText: redaction.redactedText,
-      keptSafeTexts: redaction.keptSafeTexts,
-      includeConfirmedProfile: Boolean(input.includeConfirmedProfile),
-    },
+    stagedEnvelope,
     attemptId,
     input.accountId,
     masterKey,
@@ -461,12 +544,7 @@ export async function createAiRequest(
     ok: true,
     state: {
       ...toPublicMetadata(row),
-      redactedPreview: {
-        systemInstruction: input.systemInstruction,
-        promptText: redaction.redactedText,
-        maxOutputTokens,
-        modelId: input.modelId,
-      },
+      redactedPreview: buildRedactedPreview(stagedEnvelope, maxOutputTokens, input.modelId),
       uncertainSpans: redaction.uncertainSpans,
       autoRedactions: redaction.autoRedactions,
     },
@@ -509,12 +587,7 @@ export async function getAiRequestState(
       const profile = await loadRedactionProfile(pool, accountId);
       const known = buildKnownRedactionEntities(profile);
       const recheck = redactFreeText(envelope.promptText, known, envelope.keptSafeTexts);
-      base.redactedPreview = {
-        systemInstruction: envelope.systemInstruction,
-        promptText: envelope.promptText,
-        maxOutputTokens: row.max_output_tokens,
-        modelId: row.model_id,
-      };
+      base.redactedPreview = buildRedactedPreview(envelope, row.max_output_tokens, row.model_id);
       base.uncertainSpans = row.status === "needs_clean_excerpt" ? recheck.uncertainSpans : [];
     }
   }
@@ -577,8 +650,14 @@ export async function resolveAiRequestSpans(
       systemInstruction: envelope.systemInstruction,
       promptText: rechecked.redactedText,
       maxOutputTokens: row.max_output_tokens,
+      responseMimeType: envelope.responseMimeType,
+      responseJsonSchema: envelope.responseJsonSchema,
     });
-    const estimatedInputTokens = estimateInputTokens(envelope.systemInstruction, rechecked.redactedText);
+    const estimatedInputTokens = estimateInputTokens(
+      envelope.systemInstruction,
+      rechecked.redactedText,
+      envelope.responseJsonSchema,
+    );
 
     const nextStatus: AiRequestStatus = rechecked.needsCleanExcerpt
       ? "needs_clean_excerpt"
@@ -586,13 +665,20 @@ export async function resolveAiRequestSpans(
         ? "awaiting_preview"
         : "confirmed";
 
+    const nextEnvelope: StagedPayloadEnvelope = {
+      systemInstruction: envelope.systemInstruction,
+      promptText: rechecked.redactedText,
+      keptSafeTexts: rechecked.keptSafeTexts,
+      includeConfirmedProfile: envelope.includeConfirmedProfile,
+    };
+    if (envelope.responseMimeType !== undefined) {
+      nextEnvelope.responseMimeType = envelope.responseMimeType;
+    }
+    if (envelope.responseJsonSchema !== undefined) {
+      nextEnvelope.responseJsonSchema = envelope.responseJsonSchema;
+    }
     const nextStage = encryptStagedEnvelope(
-      {
-        systemInstruction: envelope.systemInstruction,
-        promptText: rechecked.redactedText,
-        keptSafeTexts: rechecked.keptSafeTexts,
-        includeConfirmedProfile: envelope.includeConfirmedProfile,
-      },
+      nextEnvelope,
       attemptId,
       accountId,
       masterKey,
@@ -628,12 +714,7 @@ export async function resolveAiRequestSpans(
       ok: true as const,
       state: {
         ...toPublicMetadata(updated.rows[0]),
-        redactedPreview: {
-          systemInstruction: envelope.systemInstruction,
-          promptText: rechecked.redactedText,
-          maxOutputTokens: row.max_output_tokens,
-          modelId: row.model_id,
-        },
+        redactedPreview: buildRedactedPreview(nextEnvelope, row.max_output_tokens, row.model_id),
         uncertainSpans: rechecked.uncertainSpans,
         autoRedactions: rechecked.autoRedactions,
       },
@@ -691,18 +772,31 @@ export async function updatePreviewPromptText(
       systemInstruction: envelope.systemInstruction,
       promptText: rechecked.redactedText,
       maxOutputTokens: row.max_output_tokens,
+      responseMimeType: envelope.responseMimeType,
+      responseJsonSchema: envelope.responseJsonSchema,
     });
-    const estimatedInputTokens = estimateInputTokens(envelope.systemInstruction, rechecked.redactedText);
+    const estimatedInputTokens = estimateInputTokens(
+      envelope.systemInstruction,
+      rechecked.redactedText,
+      envelope.responseJsonSchema,
+    );
     const nextStatus: AiRequestStatus = rechecked.needsCleanExcerpt
       ? "needs_clean_excerpt"
       : "awaiting_preview";
+    const nextEnvelope: StagedPayloadEnvelope = {
+      systemInstruction: envelope.systemInstruction,
+      promptText: rechecked.redactedText,
+      keptSafeTexts: [],
+      includeConfirmedProfile: envelope.includeConfirmedProfile,
+    };
+    if (envelope.responseMimeType !== undefined) {
+      nextEnvelope.responseMimeType = envelope.responseMimeType;
+    }
+    if (envelope.responseJsonSchema !== undefined) {
+      nextEnvelope.responseJsonSchema = envelope.responseJsonSchema;
+    }
     const nextStage = encryptStagedEnvelope(
-      {
-        systemInstruction: envelope.systemInstruction,
-        promptText: rechecked.redactedText,
-        keptSafeTexts: [],
-        includeConfirmedProfile: envelope.includeConfirmedProfile,
-      },
+      nextEnvelope,
       attemptId,
       accountId,
       masterKey,
@@ -737,12 +831,7 @@ export async function updatePreviewPromptText(
       ok: true as const,
       state: {
         ...toPublicMetadata(updated.rows[0]),
-        redactedPreview: {
-          systemInstruction: envelope.systemInstruction,
-          promptText: rechecked.redactedText,
-          maxOutputTokens: row.max_output_tokens,
-          modelId: row.model_id,
-        },
+        redactedPreview: buildRedactedPreview(nextEnvelope, row.max_output_tokens, row.model_id),
         uncertainSpans: rechecked.uncertainSpans,
         autoRedactions: rechecked.autoRedactions,
       },
@@ -806,12 +895,7 @@ export async function initiateAiRequestSend(
         ...toPublicMetadata(updated.rows[0]),
         confirmNonce: nonce,
         redactedPreview: envelope
-          ? {
-              systemInstruction: envelope.systemInstruction,
-              promptText: envelope.promptText,
-              maxOutputTokens: updated.rows[0].max_output_tokens,
-              modelId: updated.rows[0].model_id,
-            }
+          ? buildRedactedPreview(envelope, updated.rows[0].max_output_tokens, updated.rows[0].model_id)
           : null,
       },
     };
@@ -1083,12 +1167,19 @@ export async function claimAndDispatchById(
   }
 
   // Phase 2: Call Gemini outside any DB transaction (0 retries).
-  const result = await geminiClient.generateContent(claimOutcome.apiKey, {
+  const generateRequest: Parameters<GeminiClient["generateContent"]>[1] = {
     modelId: claimOutcome.row.model_id,
     contents: [{ role: "user", parts: [{ text: claimOutcome.envelope.promptText }] }],
     maxOutputTokens: claimOutcome.row.max_output_tokens,
     systemInstruction: claimOutcome.envelope.systemInstruction,
-  });
+  };
+  if (claimOutcome.envelope.responseMimeType !== undefined) {
+    generateRequest.responseMimeType = claimOutcome.envelope.responseMimeType;
+  }
+  if (claimOutcome.envelope.responseJsonSchema !== undefined) {
+    generateRequest.responseJsonSchema = claimOutcome.envelope.responseJsonSchema;
+  }
+  const result = await geminiClient.generateContent(claimOutcome.apiKey, generateRequest);
 
   // Phase 3: Reconcile usage / reservation once.
   if (result.outcome === "ok") {

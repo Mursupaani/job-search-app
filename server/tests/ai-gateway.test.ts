@@ -17,6 +17,7 @@ import {
   initiateAiRequestSend,
   recheckQueuedRequests,
   recoverStaleDispatchingRequests,
+  resolveAiRequestSpans,
   updatePreviewPromptText,
 } from "../src/ai-gateway.ts";
 import {
@@ -385,6 +386,227 @@ test("atomic caps block concurrent overspend, keep unconfirmed reservations, car
     );
     const pruned = await pruneExpiredAiRequests(pool);
     assert.ok(pruned >= 1);
+  } finally {
+    await pool.end();
+  }
+});
+
+test("structured JSON schema is encrypted in staged payload, preserved across reload/edits/send, bound to payload_hash, and forwarded on dispatch", async () => {
+  const pool = makePool();
+  const masterKey = randomBytes(32);
+  let capturedRequest: Record<string, unknown> | null = null;
+
+  const mockGemini: GeminiClient = {
+    listSupportedModels: async () => ({ ok: true, models: [] }),
+    generateContent: async (_apiKey, req) => {
+      capturedRequest = req as unknown as Record<string, unknown>;
+      return {
+        outcome: "ok",
+        text: JSON.stringify({ outcome: "match" }),
+        finishReason: "STOP",
+        usage: {
+          promptTokens: 30,
+          cachedInputTokens: 0,
+          outputTokens: 6,
+          thinkingTokens: 0,
+          totalTokens: 36,
+        },
+      };
+    },
+  };
+
+  const schema = {
+    type: "object",
+    properties: {
+      outcome: { type: "string" },
+    },
+    required: ["outcome"],
+  };
+
+  try {
+    await storeTestGeminiKey(pool, masterKey);
+    const accountId = await createAccount(pool);
+    await pool.query(
+      `INSERT INTO account_ai_settings (account_id, assessment_model, preview_before_send)
+       VALUES ($1, 'gemini-2.5-flash', true)`,
+      [accountId],
+    );
+
+    // Reject invalid schema combos with 400.
+    const schemaWithoutMime = await createAiRequest(
+      {
+        accountId,
+        taskType: "posting_assessment",
+        modelId: "gemini-2.5-flash",
+        systemInstruction: "Return JSON.",
+        promptText: "Assess role.",
+        maxOutputTokens: 128,
+        responseJsonSchema: schema,
+      } as Parameters<typeof createAiRequest>[0],
+      { pool, masterKey },
+    );
+    assert.equal(schemaWithoutMime.ok, false);
+    if (!schemaWithoutMime.ok) assert.equal(schemaWithoutMime.status, 400);
+
+    const oversizedSchema = await createAiRequest(
+      {
+        accountId,
+        taskType: "posting_assessment",
+        modelId: "gemini-2.5-flash",
+        systemInstruction: "Return JSON.",
+        promptText: "Assess role.",
+        maxOutputTokens: 128,
+        responseMimeType: "application/json",
+        responseJsonSchema: { type: "object", description: "x".repeat(33_000) },
+      } as Parameters<typeof createAiRequest>[0],
+      { pool, masterKey },
+    );
+    assert.equal(oversizedSchema.ok, false);
+    if (!oversizedSchema.ok) assert.equal(oversizedSchema.status, 400);
+
+    const arraySchema = await createAiRequest(
+      {
+        accountId,
+        taskType: "posting_assessment",
+        modelId: "gemini-2.5-flash",
+        systemInstruction: "Return JSON.",
+        promptText: "Assess role.",
+        maxOutputTokens: 128,
+        responseMimeType: "application/json",
+        responseJsonSchema: [] as unknown as Record<string, unknown>,
+      } as Parameters<typeof createAiRequest>[0],
+      { pool, masterKey },
+    );
+    assert.equal(arraySchema.ok, false);
+    if (!arraySchema.ok) assert.equal(arraySchema.status, 400);
+
+    const toJsonScalarSchema = await createAiRequest(
+      {
+        accountId,
+        taskType: "posting_assessment",
+        modelId: "gemini-2.5-flash",
+        systemInstruction: "Return JSON.",
+        promptText: "Assess role.",
+        maxOutputTokens: 128,
+        responseMimeType: "application/json",
+        responseJsonSchema: { toJSON: () => "scalar" },
+      },
+      { pool, masterKey },
+    );
+    assert.equal(toJsonScalarSchema.ok, false);
+    if (!toJsonScalarSchema.ok) assert.equal(toJsonScalarSchema.status, 400);
+
+    const toJsonArraySchema = await createAiRequest(
+      {
+        accountId,
+        taskType: "posting_assessment",
+        modelId: "gemini-2.5-flash",
+        systemInstruction: "Return JSON.",
+        promptText: "Assess role.",
+        maxOutputTokens: 128,
+        responseMimeType: "application/json",
+        responseJsonSchema: { toJSON: () => [] },
+      },
+      { pool, masterKey },
+    );
+    assert.equal(toJsonArraySchema.ok, false);
+    if (!toJsonArraySchema.ok) assert.equal(toJsonArraySchema.status, 400);
+
+    const toJsonUndefinedSchema = await createAiRequest(
+      {
+        accountId,
+        taskType: "posting_assessment",
+        modelId: "gemini-2.5-flash",
+        systemInstruction: "Return JSON.",
+        promptText: "Assess role.",
+        maxOutputTokens: 128,
+        responseMimeType: "application/json",
+        responseJsonSchema: { toJSON: () => undefined },
+      },
+      { pool, masterKey },
+    );
+    assert.equal(toJsonUndefinedSchema.ok, false);
+    if (!toJsonUndefinedSchema.ok) assert.equal(toJsonUndefinedSchema.status, 400);
+
+    const created = await createAiRequest(
+      {
+        accountId,
+        taskType: "posting_assessment",
+        modelId: "gemini-2.5-flash",
+        systemInstruction: "Return JSON.",
+        promptText: "Assess posting @fictional_ref.",
+        maxOutputTokens: 128,
+        responseMimeType: "application/json",
+        responseJsonSchema: schema,
+      },
+      { pool, masterKey },
+    );
+    assert.equal(created.ok, true);
+    if (!created.ok) return;
+    const attemptId = created.state.attemptId;
+    assert.equal(created.state.status, "needs_clean_excerpt");
+    assert.equal(created.state.redactedPreview?.responseMimeType, "application/json");
+    assert.deepEqual(created.state.redactedPreview?.responseJsonSchema, schema);
+
+    const reloaded = await getAiRequestState(accountId, attemptId, { pool, masterKey });
+    assert.equal(reloaded?.redactedPreview?.responseMimeType, "application/json");
+    assert.deepEqual(reloaded?.redactedPreview?.responseJsonSchema, schema);
+
+    const spanId = created.state.uncertainSpans?.[0]?.id;
+    assert.ok(spanId);
+    const resolved = await resolveAiRequestSpans(
+      accountId,
+      attemptId,
+      [{ spanId, action: "remove" }],
+      { pool, masterKey },
+    );
+    assert.equal(resolved.ok, true);
+    if (!resolved.ok) return;
+    assert.equal(resolved.state.status, "awaiting_preview");
+    assert.equal(resolved.state.redactedPreview?.responseMimeType, "application/json");
+    assert.deepEqual(resolved.state.redactedPreview?.responseJsonSchema, schema);
+
+    const edited = await updatePreviewPromptText(
+      accountId,
+      attemptId,
+      "Assess posting cleaned.",
+      { pool, masterKey },
+    );
+    assert.equal(edited.ok, true);
+    if (!edited.ok) return;
+    assert.equal(edited.state.redactedPreview?.responseMimeType, "application/json");
+    assert.deepEqual(edited.state.redactedPreview?.responseJsonSchema, schema);
+
+    const sent = await initiateAiRequestSend(accountId, attemptId, { pool, masterKey });
+    assert.equal(sent.ok, true);
+    if (!sent.ok || !sent.state.payloadHashHex || !sent.state.confirmNonce) return;
+    assert.equal(sent.state.redactedPreview?.responseMimeType, "application/json");
+    assert.deepEqual(sent.state.redactedPreview?.responseJsonSchema, schema);
+
+    const confirmed = await confirmAiRequest(
+      accountId,
+      attemptId,
+      sent.state.payloadHashHex,
+      sent.state.confirmNonce,
+      { pool },
+    );
+    assert.equal(confirmed.ok, true);
+
+    const dispatched = await claimAndDispatchById(attemptId, {
+      pool,
+      masterKey,
+      geminiClient: mockGemini,
+    });
+    assert.equal(dispatched?.status, "succeeded");
+    assert.equal(dispatched?.responseText, JSON.stringify({ outcome: "match" }));
+    assert.equal(capturedRequest?.["responseMimeType"], "application/json");
+    assert.deepEqual(capturedRequest?.["responseJsonSchema"], schema);
+
+    const rawRow = await pool.query<{ staged_payload_ciphertext: Buffer | null }>(
+      "SELECT staged_payload_ciphertext FROM ai_requests WHERE attempt_id = $1",
+      [attemptId],
+    );
+    assert.equal(rawRow.rows[0]?.staged_payload_ciphertext, null);
   } finally {
     await pool.end();
   }
