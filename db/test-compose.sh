@@ -65,7 +65,7 @@ if [[ "$migrate_exit" != "0" ]]; then
 fi
 
 compose exec -T app sh -ec '
-    for path in tests exercise db src/local-auth-server.ts src/auth-check-form.html src/auth-check-form.js node_modules/typescript node_modules/@types; do
+    for path in tests exercise db scripts src/local-auth-server.ts src/auth-check-form.html src/auth-check-form.js node_modules/typescript node_modules/@types; do
         if test -e "$path"; then
             echo "Test, exercise, migration, or dev-only path found in app container: $path" >&2
             exit 1
@@ -172,6 +172,22 @@ if [[ "$created_body" != *'Fictional Compose persistence check'* ]]; then
     exit 1
 fi
 
+admin_postings=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    --cookie "$tmp_dir/cookies.txt" \
+    https://127.0.0.1:3000/api/postings)
+if [[ "$admin_postings" != *'Kallio Software Example Oy'* ]] || [[ "$admin_postings" != *'Saimaa Cloud Example Oy'* ]] || [[ "$admin_postings" == *'Tammer Data Example Oy'* ]]; then
+    echo "Unexpected seeded admin postings: $admin_postings" >&2
+    exit 1
+fi
+
+admin_matching=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    --cookie "$tmp_dir/cookies.txt" \
+    https://127.0.0.1:3000/api/matching)
+if [[ "$admin_matching" != *'monthly_salary_eur'* ]] || [[ "$admin_matching" != *'Full-stack product engineering'* ]]; then
+    echo "Unexpected seeded admin matching data: $admin_matching" >&2
+    exit 1
+fi
+
 member_sign_in_status=$(printf '{"identifier":"%s","password":"%s"}' "$member_username" "$member_password" | \
     curl --silent --show-error --cacert "$tmp_dir/cert.pem" \
         --cookie-jar "$tmp_dir/member-cookies.txt" \
@@ -198,6 +214,22 @@ member_profile=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert.pem" 
     https://127.0.0.1:3000/api/profile)
 if [[ "$member_profile" != *'"displayName":"Mika Example"'* ]]; then
     echo "Expected seeded fictional member profile, got: $member_profile" >&2
+    exit 1
+fi
+
+member_postings=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    --cookie "$tmp_dir/member-cookies.txt" \
+    https://127.0.0.1:3000/api/postings)
+if [[ "$member_postings" != *'Tammer Data Example Oy'* ]] || [[ "$member_postings" == *'Kallio Software Example Oy'* ]]; then
+    echo "Unexpected seeded member postings: $member_postings" >&2
+    exit 1
+fi
+
+member_matching=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    --cookie "$tmp_dir/member-cookies.txt" \
+    https://127.0.0.1:3000/api/matching)
+if [[ "$member_matching" != *'"preferences":[]'* ]] || [[ "$member_matching" != *'"setupCompletedAt":null'* ]]; then
+    echo "Expected fresh matching state for member, got: $member_matching" >&2
     exit 1
 fi
 
