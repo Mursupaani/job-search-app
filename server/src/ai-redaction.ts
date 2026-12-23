@@ -519,9 +519,11 @@ export function estimateInputTokens(
   promptText: string,
   responseJsonSchema?: Record<string, unknown>,
 ): number {
+  const serializedSchema: string | undefined =
+    responseJsonSchema !== undefined ? JSON.stringify(responseJsonSchema) : undefined;
   const schemaBytes =
-    responseJsonSchema !== undefined
-      ? Buffer.byteLength(JSON.stringify(responseJsonSchema), "utf8")
+    typeof serializedSchema === "string"
+      ? Buffer.byteLength(serializedSchema, "utf8")
       : 0;
   const bytes =
     Buffer.byteLength(systemInstruction, "utf8") +

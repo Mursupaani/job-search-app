@@ -512,6 +512,22 @@ test("structured JSON schema is encrypted in staged payload, preserved across re
     assert.equal(toJsonArraySchema.ok, false);
     if (!toJsonArraySchema.ok) assert.equal(toJsonArraySchema.status, 400);
 
+    const toJsonUndefinedSchema = await createAiRequest(
+      {
+        accountId,
+        taskType: "posting_assessment",
+        modelId: "gemini-2.5-flash",
+        systemInstruction: "Return JSON.",
+        promptText: "Assess role.",
+        maxOutputTokens: 128,
+        responseMimeType: "application/json",
+        responseJsonSchema: { toJSON: () => undefined },
+      },
+      { pool, masterKey },
+    );
+    assert.equal(toJsonUndefinedSchema.ok, false);
+    if (!toJsonUndefinedSchema.ok) assert.equal(toJsonUndefinedSchema.status, 400);
+
     const created = await createAiRequest(
       {
         accountId,

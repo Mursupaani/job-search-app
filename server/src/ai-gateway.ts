@@ -31,8 +31,8 @@ import {
 import { getPool, withTransaction, type QueryExecutor } from "./db.ts";
 import {
   createGeminiClient,
-  isPlainJsonObject,
   MODEL_ID_PATTERN,
+  normalizeResponseJsonSchema,
   type GeminiClient,
 } from "./gemini-client.ts";
 import type { Pool } from "pg";
@@ -90,26 +90,14 @@ function validateStructuredOutputConfig(
   if (responseMimeType !== "application/json") {
     return { ok: false, error: "responseJsonSchema requires responseMimeType 'application/json'." };
   }
-  if (!isPlainJsonObject(responseJsonSchema)) {
-    return { ok: false, error: "responseJsonSchema must be a plain JSON object." };
-  }
-  let serialized: string;
-  try {
-    serialized = JSON.stringify(responseJsonSchema);
-  } catch {
-    return { ok: false, error: "responseJsonSchema must be JSON-serializable." };
-  }
-  if (Buffer.byteLength(serialized, "utf8") > MAX_RESPONSE_JSON_SCHEMA_BYTES) {
-    return { ok: false, error: "responseJsonSchema exceeds the 32 KiB limit." };
-  }
-  const parsed: unknown = JSON.parse(serialized);
-  if (!isPlainJsonObject(parsed)) {
-    return { ok: false, error: "responseJsonSchema must serialize to a plain JSON object." };
+  const normalized = normalizeResponseJsonSchema(responseJsonSchema, MAX_RESPONSE_JSON_SCHEMA_BYTES);
+  if (!normalized.ok) {
+    return normalized;
   }
   return {
     ok: true,
     responseMimeType: "application/json",
-    responseJsonSchema: parsed,
+    responseJsonSchema: normalized.schema,
   };
 }
 

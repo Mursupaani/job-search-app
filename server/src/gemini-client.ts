@@ -194,6 +194,40 @@ export function isPlainJsonObject(value: unknown): value is Record<string, unkno
   return proto === Object.prototype || proto === null;
 }
 
+/** Validates and round-trips a JSON schema object, rejecting non-object or undefined serialization. */
+export function normalizeResponseJsonSchema(
+  schema: unknown,
+  maxBytes?: number,
+):
+  | { ok: true; schema: Record<string, unknown> }
+  | { ok: false; error: string } {
+  if (!isPlainJsonObject(schema)) {
+    return { ok: false, error: "responseJsonSchema must be a plain JSON object." };
+  }
+  let serialized: string | undefined;
+  try {
+    serialized = JSON.stringify(schema);
+  } catch {
+    return { ok: false, error: "responseJsonSchema must be JSON-serializable." };
+  }
+  if (typeof serialized !== "string") {
+    return { ok: false, error: "responseJsonSchema must serialize to a plain JSON object." };
+  }
+  if (maxBytes !== undefined && Buffer.byteLength(serialized, "utf8") > maxBytes) {
+    return { ok: false, error: `responseJsonSchema exceeds the ${Math.floor(maxBytes / 1024)} KiB limit.` };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(serialized);
+  } catch {
+    return { ok: false, error: "responseJsonSchema must serialize to a plain JSON object." };
+  }
+  if (!isPlainJsonObject(parsed)) {
+    return { ok: false, error: "responseJsonSchema must serialize to a plain JSON object." };
+  }
+  return { ok: true, schema: parsed };
+}
+
 /**
  * Calls POST /v1beta/models/{model}:generateContent with top-level `store: false`,
  * `x-goog-api-key` header, explicit timeout, and strictly 0 automatic retries.
@@ -215,20 +249,11 @@ export async function generateContent(
     if (request.responseMimeType !== "application/json") {
       return { outcome: "terminal_client_error", errorCode: "INVALID_RESPONSE_SCHEMA" };
     }
-    if (!isPlainJsonObject(request.responseJsonSchema)) {
+    const normalized = normalizeResponseJsonSchema(request.responseJsonSchema);
+    if (!normalized.ok) {
       return { outcome: "terminal_client_error", errorCode: "INVALID_RESPONSE_SCHEMA" };
     }
-    let serialized: string;
-    try {
-      serialized = JSON.stringify(request.responseJsonSchema);
-    } catch {
-      return { outcome: "terminal_client_error", errorCode: "INVALID_RESPONSE_SCHEMA" };
-    }
-    const parsed: unknown = JSON.parse(serialized);
-    if (!isPlainJsonObject(parsed)) {
-      return { outcome: "terminal_client_error", errorCode: "INVALID_RESPONSE_SCHEMA" };
-    }
-    normalizedSchema = parsed;
+    normalizedSchema = normalized.schema;
   }
 
   const fetchFn = deps.fetchFn ?? fetch;
