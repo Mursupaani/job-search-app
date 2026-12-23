@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { CheckCircle2, RefreshCw } from "lucide-react";
-import { markPostingApplied, reassessPosting, updatePosting } from "./api.ts";
+import { CheckCircle2, RefreshCw, RotateCcw, XCircle } from "lucide-react";
+import { markPostingApplied, passPosting, reassessPosting, reopenPosting, updatePosting } from "./api.ts";
 import { JobApprovalCard } from "./components/JobApprovalCard.tsx";
 import { AlertBanner } from "./components/ui/AlertBanner.tsx";
 import { Badge } from "./components/ui/Badge.tsx";
@@ -45,7 +45,13 @@ export function PostingAssessmentPanel({
   const assessment = posting.assessment ?? null;
   const activeJob = posting.activeJob ?? null;
   const isApplied = Boolean(posting.appliedAt);
+  const isPassed = Boolean(posting.passedAt);
   const isIncomplete = assessment?.outcome === "incomplete";
+  const incompletenessReason =
+    typeof assessment?.scoreBreakdown?.incompletenessReason === "string" &&
+    assessment.scoreBreakdown.incompletenessReason.trim() !== ""
+      ? assessment.scoreBreakdown.incompletenessReason.trim()
+      : null;
 
   const outcomeVariant =
     assessment?.outcome === "match"
@@ -61,6 +67,32 @@ export function PostingAssessmentPanel({
     setError("");
     try {
       const res = await markPostingApplied(posting.id);
+      if (res.status === "unauthenticated") return onSessionExpired();
+      if (res.status === "updated") onPostingUpdated(res.posting);
+      else if (res.status === "validation-error") setError(res.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePass() {
+    setBusy(true);
+    setError("");
+    try {
+      const res = await passPosting(posting.id);
+      if (res.status === "unauthenticated") return onSessionExpired();
+      if (res.status === "updated") onPostingUpdated(res.posting);
+      else if (res.status === "validation-error") setError(res.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleReopen() {
+    setBusy(true);
+    setError("");
+    try {
+      const res = await reopenPosting(posting.id);
       if (res.status === "unauthenticated") return onSessionExpired();
       if (res.status === "updated") onPostingUpdated(res.posting);
       else if (res.status === "validation-error") setError(res.message);
@@ -166,21 +198,32 @@ export function PostingAssessmentPanel({
           {assessment && (
             <Badge variant={outcomeVariant}>{formatOutcomeLabel(assessment.outcome)}</Badge>
           )}
-          {assessment?.isStale && !isApplied && <Badge variant="warning">Stale</Badge>}
+          {assessment?.isStale && !isApplied && !isPassed && <Badge variant="warning">Stale</Badge>}
           {isApplied && <Badge variant="positive">Applied · score frozen</Badge>}
+          {isPassed && <Badge variant="neutral">Passed</Badge>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {!isApplied && (
+          {!isApplied && !isPassed && (
             <>
               <Button size="sm" variant="secondary" disabled={busy} onClick={() => void handleReassess()}>
                 <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-                Reassess
+                {assessment ? "Reassess" : "Assess now"}
+              </Button>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void handlePass()}>
+                <XCircle className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                Pass on role
               </Button>
               <Button size="sm" variant="primary" disabled={busy} onClick={() => void handleMarkApplied()}>
                 <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
                 Mark as applied
               </Button>
             </>
+          )}
+          {isPassed && (
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => void handleReopen()}>
+              <RotateCcw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+              Reopen posting
+            </Button>
           )}
         </div>
       </div>
@@ -196,9 +239,14 @@ export function PostingAssessmentPanel({
         />
       )}
 
-      {isIncomplete && !isApplied && (
+      {isIncomplete && !isApplied && !isPassed && (
         <div className="rounded-lg border border-warning-border bg-warning-soft p-3.5 space-y-2.5 text-xs text-warning-ink">
           <p className="font-medium">This posting appears incomplete.</p>
+          {(incompletenessReason || assessment?.reviewSummary) && (
+            <p className="rounded border border-warning-border/70 bg-surface-default/70 px-2.5 py-1.5 text-ink-primary">
+              <strong>Why:</strong> {incompletenessReason ?? assessment?.reviewSummary}
+            </p>
+          )}
           <p>Add the missing text below or confirm this is the full posting to score it normally.</p>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => setRepairOpen((v) => !v)}>

@@ -29,6 +29,7 @@ interface PostingRow {
   company_name: string | null;
   position_title: string | null;
   applied_at: Date | null;
+  passed_at: Date | null;
   is_complete_override: boolean;
   summary: string | null;
   location: string | null;
@@ -72,6 +73,7 @@ interface SavedPosting {
   companyName: string | null;
   positionTitle: string | null;
   appliedAt: string | null;
+  passedAt: string | null;
   isCompleteOverride: boolean;
   summary: string | null;
   location: string | null;
@@ -122,7 +124,7 @@ type PostingPatchInputResult =
 
 const POSTING_COLUMNS = `
   id, original_text, source_url, company_name, position_title,
-  applied_at, is_complete_override, summary, location, work_arrangement,
+  applied_at, passed_at, is_complete_override, summary, location, work_arrangement,
   salary_range, contract_type, publication_date::text, application_deadline_date::text,
   extracted_benefits, hints_at_unstated_benefits, user_confirmed_details, created_at
 `;
@@ -182,6 +184,7 @@ function formatPosting(
     companyName: row.company_name,
     positionTitle: row.position_title,
     appliedAt: row.applied_at ? row.applied_at.toISOString() : null,
+    passedAt: row.passed_at ? row.passed_at.toISOString() : null,
     isCompleteOverride: row.is_complete_override,
     summary: row.summary,
     location: row.location,
@@ -515,6 +518,7 @@ async function listPostings(
       staleCount: 0,
     };
     for (const p of allPostings) {
+      if (p.passedAt) continue;
       const outcome = p.assessment?.outcome;
       if (outcome === "match") counts.matches += 1;
       else if (outcome === "needs_review") counts.needsReview += 1;
@@ -524,6 +528,8 @@ async function listPostings(
     }
 
     const filtered = allPostings.filter((p) => {
+      if (view === "all") return true;
+      if (p.passedAt) return false;
       if (view === "matches") return p.assessment?.outcome === "match";
       if (view === "needs_review") return p.assessment?.outcome === "needs_review";
       if (view === "incomplete") return p.assessment?.outcome === "incomplete";
@@ -688,7 +694,7 @@ async function updatePostingById(
       if (!row) return null;
 
       let wake = false;
-      if (row.applied_at === null) {
+      if (row.applied_at === null && row.passed_at === null) {
         if (input.hasOriginalText) {
           await enqueuePostingAssessmentJob(tx, accountId, postingId);
           wake = true;
@@ -739,9 +745,16 @@ export async function handlePostingMarkApplied(
   }
 
   const postingId = parsePositiveIntId(rawId);
-  const session = await runWithSession(request, (_client, accountId) =>
-    withTransaction(async (tx) => {
-      if (postingId === null) return null;
+  const session = await runWithSession(request, async (_client, accountId) => {
+    const txOut = await withTransaction(async (tx) => {
+      if (postingId === null) return { kind: "not_found" as const };
+      const checkRes = await tx.query<{ passed_at: Date | null }>(
+        "SELECT passed_at FROM job_postings WHERE id = $1 AND owner_id = $2 FOR UPDATE",
+        [postingId, accountId],
+      );
+      if (!checkRes.rows[0]) return { kind: "not_found" as const };
+      if (checkRes.rows[0].passed_at !== null) return { kind: "passed" as const };
+
       const updated = await tx.query<PostingRow>(
         `UPDATE job_postings
          SET applied_at = COALESCE(applied_at, CURRENT_TIMESTAMP)
@@ -750,14 +763,15 @@ export async function handlePostingMarkApplied(
         [postingId, accountId],
       );
       const row = updated.rows[0];
-      if (!row) return null;
+      if (!row) return { kind: "not_found" as const };
 
-      const jobsRes = await tx.query<{ id: number; ai_request_attempt_id: string | null }>(
+      const jobsRes = await tx.query<{ ai_request_attempt_id: string | null }>(
         `UPDATE background_jobs
          SET status = 'cancelled',
              worker_claim_id = NULL,
              claimed_at = NULL,
              lease_expires_at = NULL,
+             input_payload = NULL,
              error_message = COALESCE(error_message, 'Posting marked as applied.'),
              completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP),
              updated_at = CURRENT_TIMESTAMP
@@ -766,20 +780,166 @@ export async function handlePostingMarkApplied(
              'queued', 'preparing', 'awaiting_user', 'ready_to_dispatch',
              'queued_budget', 'queued_pricing', 'queued_fx', 'dispatching'
            )
-         RETURNING id, ai_request_attempt_id`,
+         RETURNING ai_request_attempt_id`,
         [accountId, postingId],
       );
-      for (const j of jobsRes.rows) {
-        if (j.ai_request_attempt_id) {
-          await cancelAiRequest(accountId, j.ai_request_attempt_id, { pool: getPool() }).catch(() => undefined);
-        }
-      }
+      const attemptIds = jobsRes.rows
+        .map((j) => j.ai_request_attempt_id)
+        .filter((id): id is string => typeof id === "string");
 
       const assessment = await loadAssessmentWithCriteria(tx, accountId, postingId);
       const activeJob = await loadLatestJobForPosting(tx, accountId, postingId);
-      return formatPosting(row, assessment, activeJob);
-    }),
-  );
+      return { kind: "ok" as const, posting: formatPosting(row, assessment, activeJob), attemptIds };
+    });
+
+    if (txOut.kind === "ok" && txOut.attemptIds.length > 0) {
+      for (const attemptId of txOut.attemptIds) {
+        await cancelAiRequest(accountId, attemptId, { pool: getPool() }).catch(() => undefined);
+      }
+    }
+    return txOut;
+  });
+
+  if (!session.authenticated) {
+    sendJson(response, 401, { error: "Sign in first" });
+    return;
+  }
+  if (session.result.kind === "not_found") {
+    sendJson(response, 404, { error: "Posting not found" });
+    return;
+  }
+  if (session.result.kind === "passed") {
+    sendJson(response, 409, { error: "Reopen this passed posting before marking it applied." });
+    return;
+  }
+  sendJson(response, 200, session.result.posting);
+}
+
+/** Handles POST /api/postings/:id/pass — declines the role and cancels any active assessment jobs. */
+export async function handlePostingPass(
+  request: IncomingMessage,
+  response: ServerResponse,
+  rawId: string,
+): Promise<void> {
+  if (request.method !== "POST") {
+    sendJson(response, 405, { error: "Use POST" }, { Allow: "POST" });
+    return;
+  }
+  if (!readSessionToken(request)) {
+    sendJson(response, 401, { error: "Sign in first" });
+    return;
+  }
+  if (!isSameOriginRequest(request)) {
+    sendJson(response, 403, { error: "Forbidden" });
+    return;
+  }
+
+  const postingId = parsePositiveIntId(rawId);
+  const session = await runWithSession(request, async (_client, accountId) => {
+    const txOut = await withTransaction(async (tx) => {
+      if (postingId === null) return { kind: "not_found" as const };
+      const checkRes = await tx.query<{ applied_at: Date | null }>(
+        "SELECT applied_at FROM job_postings WHERE id = $1 AND owner_id = $2 FOR UPDATE",
+        [postingId, accountId],
+      );
+      if (!checkRes.rows[0]) return { kind: "not_found" as const };
+      if (checkRes.rows[0].applied_at !== null) return { kind: "applied" as const };
+
+      const updated = await tx.query<PostingRow>(
+        `UPDATE job_postings
+         SET passed_at = COALESCE(passed_at, CURRENT_TIMESTAMP)
+         WHERE id = $1 AND owner_id = $2
+         RETURNING ${POSTING_COLUMNS}`,
+        [postingId, accountId],
+      );
+      const row = updated.rows[0];
+      if (!row) return { kind: "not_found" as const };
+
+      const jobsRes = await tx.query<{ ai_request_attempt_id: string | null }>(
+        `UPDATE background_jobs
+         SET status = 'cancelled',
+             worker_claim_id = NULL,
+             claimed_at = NULL,
+             lease_expires_at = NULL,
+             input_payload = NULL,
+             error_message = COALESCE(error_message, 'Passed on this posting.'),
+             completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP),
+             updated_at = CURRENT_TIMESTAMP
+         WHERE owner_id = $1 AND posting_id = $2
+           AND status IN (
+             'queued', 'preparing', 'awaiting_user', 'ready_to_dispatch',
+             'queued_budget', 'queued_pricing', 'queued_fx', 'dispatching'
+           )
+         RETURNING ai_request_attempt_id`,
+        [accountId, postingId],
+      );
+      const attemptIds = jobsRes.rows
+        .map((j) => j.ai_request_attempt_id)
+        .filter((id): id is string => typeof id === "string");
+
+      const assessment = await loadAssessmentWithCriteria(tx, accountId, postingId);
+      const activeJob = await loadLatestJobForPosting(tx, accountId, postingId);
+      return { kind: "ok" as const, posting: formatPosting(row, assessment, activeJob), attemptIds };
+    });
+
+    if (txOut.kind === "ok" && txOut.attemptIds.length > 0) {
+      for (const attemptId of txOut.attemptIds) {
+        await cancelAiRequest(accountId, attemptId, { pool: getPool() }).catch(() => undefined);
+      }
+    }
+    return txOut;
+  });
+
+  if (!session.authenticated) {
+    sendJson(response, 401, { error: "Sign in first" });
+    return;
+  }
+  if (session.result.kind === "not_found") {
+    sendJson(response, 404, { error: "Posting not found" });
+    return;
+  }
+  if (session.result.kind === "applied") {
+    sendJson(response, 409, { error: "Applied postings cannot be marked as passed." });
+    return;
+  }
+  sendJson(response, 200, session.result.posting);
+}
+
+/** Handles POST /api/postings/:id/reopen — clears passed_at so a declined posting becomes active again. */
+export async function handlePostingReopen(
+  request: IncomingMessage,
+  response: ServerResponse,
+  rawId: string,
+): Promise<void> {
+  if (request.method !== "POST") {
+    sendJson(response, 405, { error: "Use POST" }, { Allow: "POST" });
+    return;
+  }
+  if (!readSessionToken(request)) {
+    sendJson(response, 401, { error: "Sign in first" });
+    return;
+  }
+  if (!isSameOriginRequest(request)) {
+    sendJson(response, 403, { error: "Forbidden" });
+    return;
+  }
+
+  const postingId = parsePositiveIntId(rawId);
+  const session = await runWithSession(request, async (client, accountId) => {
+    if (postingId === null) return null;
+    const updated = await client.query<PostingRow>(
+      `UPDATE job_postings
+       SET passed_at = NULL
+       WHERE id = $1 AND owner_id = $2
+       RETURNING ${POSTING_COLUMNS}`,
+      [postingId, accountId],
+    );
+    const row = updated.rows[0];
+    if (!row) return null;
+    const assessment = await loadAssessmentWithCriteria(client, accountId, postingId);
+    const activeJob = await loadLatestJobForPosting(client, accountId, postingId);
+    return formatPosting(row, assessment, activeJob);
+  });
 
   if (!session.authenticated) {
     sendJson(response, 401, { error: "Sign in first" });
@@ -814,12 +974,13 @@ export async function handlePostingReassess(
   const postingId = parsePositiveIntId(rawId);
   const session = await runWithSession(request, async (client, accountId) => {
     if (postingId === null) return { kind: "not_found" as const };
-    const check = await client.query<{ applied_at: Date | null }>(
-      "SELECT applied_at FROM job_postings WHERE id = $1 AND owner_id = $2",
+    const check = await client.query<{ applied_at: Date | null; passed_at: Date | null }>(
+      "SELECT applied_at, passed_at FROM job_postings WHERE id = $1 AND owner_id = $2",
       [postingId, accountId],
     );
     if (!check.rows[0]) return { kind: "not_found" as const };
     if (check.rows[0].applied_at !== null) return { kind: "frozen" as const };
+    if (check.rows[0].passed_at !== null) return { kind: "passed" as const };
     const jobId = await enqueuePostingAssessmentJob(client, accountId, postingId);
     const activeJob = jobId !== null ? await loadJobWithAiState(client, accountId, jobId, { pool: getPool() }) : null;
     return { kind: "ok" as const, job: activeJob };
@@ -835,6 +996,10 @@ export async function handlePostingReassess(
   }
   if (session.result.kind === "frozen") {
     sendJson(response, 409, { error: "Applied postings have frozen scores." });
+    return;
+  }
+  if (session.result.kind === "passed") {
+    sendJson(response, 409, { error: "Reopen this passed posting before assessing it." });
     return;
   }
   wakeSharedBackgroundWorker();

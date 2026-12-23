@@ -624,4 +624,14 @@ test("computePostingViewCounts, filterPostingsByView, and formatScoreSummary han
   assert.equal(formatScoreSummary(baseAssessment.interests), "60–90%");
   assert.equal(formatScoreSummary(baseAssessment.practicalFit), "N/A");
   assert.equal(formatOutcomeLabel("needs_review"), "Needs review");
+
+  const withPassed: SavedPosting[] = [
+    ...items,
+    { id: 5, originalText: "e", sourceUrl: null, companyName: null, positionTitle: null, createdAt: "2026-12-23T10:00:00.000Z", passedAt: "2026-12-23T12:00:00.000Z", assessment: { ...baseAssessment, outcome: "match", isStale: true } },
+  ];
+  assert.equal(computePostingViewCounts(withPassed).all, 5);
+  assert.equal(computePostingViewCounts(withPassed).matches, 1);
+  assert.equal(computePostingViewCounts(withPassed).staleCount, 1);
+  assert.deepEqual(filterPostingsByView(withPassed, "matches").map((p) => p.id), [1]);
+  assert.deepEqual(filterPostingsByView(withPassed, "all").map((p) => p.id), [1, 2, 3, 4, 5]);
 });

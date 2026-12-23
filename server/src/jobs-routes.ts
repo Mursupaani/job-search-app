@@ -287,9 +287,29 @@ export async function handleJobsRequest(
       }
 
       if (action === "resolve-spans") {
-        const resolutions = Array.isArray(body.resolutions) ? (body.resolutions as SpanResolution[]) : null;
-        if (!resolutions) {
-          return { kind: "error" as const, status: 400, error: "resolutions array is required." };
+        if (!Array.isArray(body.resolutions) || body.resolutions.length === 0 || body.resolutions.length > 200) {
+          return { kind: "error" as const, status: 400, error: "resolutions must be a non-empty array." };
+        }
+        const resolutions: SpanResolution[] = [];
+        for (const item of body.resolutions) {
+          if (typeof item !== "object" || item === null || Array.isArray(item)) {
+            return { kind: "error" as const, status: 400, error: "Invalid resolution entry." };
+          }
+          const rec = item as Record<string, unknown>;
+          if (typeof rec.spanId !== "string" || rec.spanId.trim() === "") {
+            return { kind: "error" as const, status: 400, error: "Resolution spanId must be a non-empty string." };
+          }
+          if (rec.action !== "edit" && rec.action !== "remove" && rec.action !== "keep_safe") {
+            return { kind: "error" as const, status: 400, error: "Resolution action must be edit, remove, or keep_safe." };
+          }
+          if (rec.replacement !== undefined && (typeof rec.replacement !== "string" || rec.replacement.length > 500)) {
+            return { kind: "error" as const, status: 400, error: "Resolution replacement must be a string up to 500 characters." };
+          }
+          resolutions.push({
+            spanId: rec.spanId,
+            action: rec.action,
+            ...(rec.replacement !== undefined ? { replacement: rec.replacement } : {}),
+          });
         }
         const res = await resolveAiRequestSpans(accountId, job.ai_request_attempt_id, resolutions, gatewayDeps);
         if (!res.ok) {

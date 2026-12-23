@@ -284,6 +284,19 @@ BEGIN
         'deleting uploaded_file sets only uploaded_file_id NULL on cv_extract job',
         EXISTS (SELECT 1 FROM background_jobs WHERE id = job_a AND uploaded_file_id IS NULL AND owner_id = owner_a)
     );
+
+    -- passed_at and applied_at are mutually exclusive.
+    UPDATE job_postings SET passed_at = CURRENT_TIMESTAMP WHERE id = posting_b;
+    INSERT INTO posting_assessments_test_results
+    VALUES ('job_postings accepts passed_at when not applied', true);
+
+    BEGIN
+        UPDATE job_postings SET applied_at = CURRENT_TIMESTAMP WHERE id = posting_b;
+        RAISE EXCEPTION 'Expected check violation when both applied_at and passed_at are set';
+    EXCEPTION WHEN check_violation THEN
+        INSERT INTO posting_assessments_test_results
+        VALUES ('rejects setting both applied_at and passed_at', true);
+    END;
 END $$;
 
 SELECT test_name, passed FROM posting_assessments_test_results ORDER BY test_name;

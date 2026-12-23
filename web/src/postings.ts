@@ -121,6 +121,7 @@ export interface SavedPosting {
   positionTitle: string | null;
   createdAt: string;
   appliedAt?: string | null;
+  passedAt?: string | null;
   isCompleteOverride?: boolean;
   summary?: string | null;
   location?: string | null;
@@ -428,6 +429,7 @@ export function computePostingViewCounts(postings: readonly SavedPosting[]): Pos
     staleCount: 0,
   };
   for (const p of postings) {
+    if (p.passedAt) continue;
     const outcome = p.assessment?.outcome;
     if (outcome === "match") counts.matches += 1;
     else if (outcome === "needs_review") counts.needsReview += 1;
@@ -444,10 +446,11 @@ export function filterPostingsByView(
   view: PostingViewFilter,
 ): SavedPosting[] {
   if (view === "all") return [...postings];
-  if (view === "matches") return postings.filter((p) => p.assessment?.outcome === "match");
-  if (view === "needs_review") return postings.filter((p) => p.assessment?.outcome === "needs_review");
-  if (view === "incomplete") return postings.filter((p) => p.assessment?.outcome === "incomplete");
-  return postings.filter((p) => p.assessment?.outcome === "below_minimums");
+  const active = postings.filter((p) => !p.passedAt);
+  if (view === "matches") return active.filter((p) => p.assessment?.outcome === "match");
+  if (view === "needs_review") return active.filter((p) => p.assessment?.outcome === "needs_review");
+  if (view === "incomplete") return active.filter((p) => p.assessment?.outcome === "incomplete");
+  return active.filter((p) => p.assessment?.outcome === "below_minimums");
 }
 
 /** Formats a category score or [min–max] range as a compact percentage string. */

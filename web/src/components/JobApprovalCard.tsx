@@ -171,12 +171,12 @@ export function JobApprovalCard({
         <div className="flex items-center gap-2">
           {canRetry && (
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => void runAction(() => retryJob(job.id))}>
-              Retry
+              Try again
             </Button>
           )}
           {canCancel && (
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void runAction(() => cancelJob(job.id))}>
-              Cancel
+              {job.jobType === "cv_extract" ? "Cancel extraction" : "Cancel assessment"}
             </Button>
           )}
         </div>
@@ -191,9 +191,28 @@ export function JobApprovalCard({
 
       {ai?.status === "needs_clean_excerpt" && spans.length > 0 && (
         <div className="space-y-3 rounded-md border border-border-default bg-surface-default p-3">
-          <p className="text-xs text-ink-secondary">
-            Review {spans.length} flagged detail{spans.length === 1 ? "" : "s"} before sending to Gemini:
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-ink-secondary">
+              Review {spans.length} flagged detail{spans.length === 1 ? "" : "s"} before sending to Gemini:
+            </p>
+            {spans.length > 1 && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                onClick={() =>
+                  void runAction(() =>
+                    resolveJobSpans(
+                      job.id,
+                      spans.map((span) => ({ spanId: span.id, action: "keep_safe" })),
+                    ),
+                  )
+                }
+              >
+                Keep all as-is
+              </Button>
+            )}
+          </div>
           <div className="space-y-2">
             {spans.map((span) => (
               <div key={span.id} className="rounded border border-border-default p-2.5 text-xs space-y-2">
@@ -226,7 +245,7 @@ export function JobApprovalCard({
                       )
                     }
                   >
-                    Replace
+                    Use replacement
                   </Button>
                   <Button
                     size="sm"
@@ -236,7 +255,7 @@ export function JobApprovalCard({
                       void runAction(() => resolveJobSpans(job.id, [{ spanId: span.id, action: "remove" }]))
                     }
                   >
-                    Remove
+                    Delete text
                   </Button>
                   <Button
                     size="sm"
@@ -246,7 +265,7 @@ export function JobApprovalCard({
                       void runAction(() => resolveJobSpans(job.id, [{ spanId: span.id, action: "keep_safe" }]))
                     }
                   >
-                    Keep
+                    Keep as-is
                   </Button>
                 </div>
               </div>
@@ -312,7 +331,7 @@ export function JobApprovalCard({
                   Send
                 </Button>
                 <Button size="sm" variant="secondary" disabled={busy} onClick={() => setEditingPrompt(true)}>
-                  Edit excerpt
+                  Edit text
                 </Button>
               </>
             )}

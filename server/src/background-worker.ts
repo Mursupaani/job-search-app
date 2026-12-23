@@ -304,10 +304,10 @@ export class BackgroundWorker {
   }
 
   private async executeClaimedJob(job: ClaimedJobRow): Promise<void> {
-    // Cancel immediately if the posting was marked applied before execution.
+    // Cancel immediately if the posting was marked applied or passed before execution.
     if (job.job_type === "posting_assessment" && job.posting_id !== null) {
-      const appliedRes = await this.pool.query<{ applied_at: Date | null }>(
-        `SELECT applied_at FROM job_postings WHERE id = $1 AND owner_id = $2`,
+      const appliedRes = await this.pool.query<{ applied_at: Date | null; passed_at: Date | null }>(
+        `SELECT applied_at, passed_at FROM job_postings WHERE id = $1 AND owner_id = $2`,
         [job.posting_id, job.owner_id],
       );
       const posting = appliedRes.rows[0];
@@ -320,6 +320,12 @@ export class BackgroundWorker {
       if (posting.applied_at !== null) {
         await markJobFinished(this.pool, job.id, "cancelled", {
           errorMessage: "Posting was marked applied; score is frozen.",
+        });
+        return;
+      }
+      if (posting.passed_at !== null) {
+        await markJobFinished(this.pool, job.id, "cancelled", {
+          errorMessage: "Posting was passed; assessment cancelled.",
         });
         return;
       }

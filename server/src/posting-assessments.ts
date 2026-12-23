@@ -276,13 +276,21 @@ export async function computeCurrentEvidenceFingerprint(
   });
 }
 
-function buildReviewSummary(result: PostingMatchResult): string | null {
+function buildReviewSummary(
+  result: PostingMatchResult,
+  incompletenessReason?: string | null,
+): string | null {
   if (result.outcome === "match") {
     return null;
   }
   const reasons: string[] = [];
   if (result.reviewReasons.includes("posting_incomplete")) {
-    reasons.push("Posting appears incomplete. Add the missing text or confirm this is the full posting.");
+    const detail = incompletenessReason?.trim();
+    reasons.push(
+      detail
+        ? `${detail} Add the missing text or confirm this is the full posting.`
+        : "Posting appears incomplete. Add the missing text or confirm this is the full posting.",
+    );
   }
   if (result.reviewReasons.includes("skills_unknown")) {
     reasons.push("No assessable skill requirements were found.");
@@ -349,7 +357,10 @@ function applyConfirmedDetailsToCriteria(
   });
 }
 
-function buildBreakdownJson(result: PostingMatchResult): Record<string, unknown> {
+function buildBreakdownJson(
+  result: PostingMatchResult,
+  incompletenessReason?: string | null,
+): Record<string, unknown> {
   return {
     skills: { explanations: result.skills.explanations },
     interests: {
@@ -364,6 +375,9 @@ function buildBreakdownJson(result: PostingMatchResult): Record<string, unknown>
     strongMismatches: result.strongMismatches,
     unseenBenefits: result.unseenBenefits,
     reviewReasons: result.reviewReasons,
+    ...(result.outcome === "incomplete" && incompletenessReason?.trim()
+      ? { incompletenessReason: incompletenessReason.trim() }
+      : {}),
   };
 }
 
@@ -378,17 +392,18 @@ export async function recalculatePostingAssessment(
 ): Promise<PostingMatchResult | null> {
   const postingRes = await db.query<{
     applied_at: Date | null;
+    passed_at: Date | null;
     is_complete_override: boolean;
     hints_at_unstated_benefits: boolean;
     user_confirmed_details: Record<string, unknown>;
   }>(
-    `SELECT applied_at, is_complete_override, hints_at_unstated_benefits, user_confirmed_details
+    `SELECT applied_at, passed_at, is_complete_override, hints_at_unstated_benefits, user_confirmed_details
      FROM job_postings
      WHERE id = $1 AND owner_id = $2`,
     [postingId, ownerId],
   );
   const posting = postingRes.rows[0];
-  if (!posting || posting.applied_at !== null) {
+  if (!posting || posting.applied_at !== null || posting.passed_at !== null) {
     return null;
   }
 
@@ -463,6 +478,10 @@ export async function recalculatePostingAssessment(
   const preferenceRatings = applyConfirmedDetailsToCriteria(rawPrefRatings, confirmedDetails);
 
   const wasIncomplete = existing.outcome === "incomplete";
+  const priorIncompletenessReason =
+    wasIncomplete && typeof existing.score_breakdown?.incompletenessReason === "string"
+      ? existing.score_breakdown.incompletenessReason
+      : null;
   const priorUnseen = Array.isArray(existing.score_breakdown?.unseenBenefits)
     ? (existing.score_breakdown.unseenBenefits as unknown[]).filter((v): v is string => typeof v === "string")
     : [];
@@ -478,8 +497,10 @@ export async function recalculatePostingAssessment(
   };
 
   const result = evaluatePostingMatch(settings, preferences, input);
-  const breakdown = buildBreakdownJson(result);
-  const reviewSummary = buildReviewSummary(result);
+  const nextIncompletenessReason =
+    result.outcome === "incomplete" ? priorIncompletenessReason : null;
+  const breakdown = buildBreakdownJson(result, nextIncompletenessReason);
+  const reviewSummary = buildReviewSummary(result, nextIncompletenessReason);
 
   await db.query(
     `UPDATE posting_assessments
@@ -524,7 +545,7 @@ export async function recalculateAllUnappliedPostings(
     `SELECT pa.posting_id
      FROM posting_assessments pa
      JOIN job_postings jp ON jp.id = pa.posting_id AND jp.owner_id = pa.owner_id
-     WHERE pa.owner_id = $1 AND jp.applied_at IS NULL
+     WHERE pa.owner_id = $1 AND jp.applied_at IS NULL AND jp.passed_at IS NULL
      ORDER BY pa.posting_id ASC`,
     [ownerId],
   );
@@ -546,12 +567,12 @@ export async function enqueuePostingAssessmentJob(
   postingId: number,
   options: { debounceSeconds?: number } = {},
 ): Promise<number | null> {
-  const postingRes = await db.query<{ applied_at: Date | null }>(
-    `SELECT applied_at FROM job_postings WHERE id = $1 AND owner_id = $2`,
+  const postingRes = await db.query<{ applied_at: Date | null; passed_at: Date | null }>(
+    `SELECT applied_at, passed_at FROM job_postings WHERE id = $1 AND owner_id = $2`,
     [postingId, ownerId],
   );
   const posting = postingRes.rows[0];
-  if (!posting || posting.applied_at !== null) {
+  if (!posting || posting.applied_at !== null || posting.passed_at !== null) {
     return null;
   }
 
@@ -643,6 +664,7 @@ export async function handleProfileOrPreferenceEvidenceChange(
        AND pa.owner_id = jp.owner_id
        AND pa.owner_id = $1
        AND jp.applied_at IS NULL
+       AND jp.passed_at IS NULL
      RETURNING pa.posting_id`,
     [ownerId],
   );
@@ -651,7 +673,7 @@ export async function handleProfileOrPreferenceEvidenceChange(
   const queuedJobIds: number[] = [];
   if (autoReassessEnabled) {
     const unappliedRes = await db.query<{ id: number }>(
-      `SELECT id FROM job_postings WHERE owner_id = $1 AND applied_at IS NULL ORDER BY id ASC`,
+      `SELECT id FROM job_postings WHERE owner_id = $1 AND applied_at IS NULL AND passed_at IS NULL ORDER BY id ASC`,
       [ownerId],
     );
     for (const row of unappliedRes.rows) {
@@ -674,7 +696,7 @@ export async function reassessStalePostings(
     `SELECT pa.posting_id
      FROM posting_assessments pa
      JOIN job_postings jp ON jp.id = pa.posting_id AND jp.owner_id = pa.owner_id
-     WHERE pa.owner_id = $1 AND pa.is_stale = true AND jp.applied_at IS NULL
+     WHERE pa.owner_id = $1 AND pa.is_stale = true AND jp.applied_at IS NULL AND jp.passed_at IS NULL
      ORDER BY pa.posting_id ASC`,
     [ownerId],
   );
@@ -707,12 +729,13 @@ export async function applyPostingAssessmentAiResponse(
 
   const postingRes = await db.query<{
     applied_at: Date | null;
+    passed_at: Date | null;
     is_complete_override: boolean;
     company_name: string | null;
     position_title: string | null;
     user_confirmed_details: Record<string, unknown>;
   }>(
-    `SELECT applied_at, is_complete_override, company_name, position_title, user_confirmed_details
+    `SELECT applied_at, passed_at, is_complete_override, company_name, position_title, user_confirmed_details
      FROM job_postings
      WHERE id = $1 AND owner_id = $2
      FOR UPDATE`,
@@ -722,7 +745,7 @@ export async function applyPostingAssessmentAiResponse(
   if (!posting) {
     return { ok: false, error: "Posting not found." };
   }
-  if (posting.applied_at !== null) {
+  if (posting.applied_at !== null || posting.passed_at !== null) {
     return { ok: true, skippedFrozen: true };
   }
 
@@ -810,8 +833,10 @@ export async function applyPostingAssessmentAiResponse(
     currentFingerprint !== null &&
     !jobFingerprint.equals(currentFingerprint);
 
-  const breakdown = buildBreakdownJson(result);
-  const reviewSummary = buildReviewSummary(result);
+  const incompletenessReason =
+    result.outcome === "incomplete" ? data.incompletenessReason : null;
+  const breakdown = buildBreakdownJson(result, incompletenessReason);
+  const reviewSummary = buildReviewSummary(result, incompletenessReason);
 
   await db.query(
     `INSERT INTO posting_assessments (

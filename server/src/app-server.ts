@@ -17,7 +17,9 @@ import { logServerError } from "./http-response.ts";
 import {
   handlePostingById,
   handlePostingMarkApplied,
+  handlePostingPass,
   handlePostingReassess,
+  handlePostingReopen,
   handlePostingsCollection,
   handleReassessStalePostings,
 } from "./job-postings.ts";
@@ -60,6 +62,18 @@ export function handleAppRequest(
   const postingMarkAppliedMatch = /^\/api\/postings\/([^/]+)\/mark-applied$/.exec(path);
   if (postingMarkAppliedMatch) {
     void handlePostingMarkApplied(request, response, postingMarkAppliedMatch[1]);
+    return;
+  }
+
+  const postingPassMatch = /^\/api\/postings\/([^/]+)\/pass$/.exec(path);
+  if (postingPassMatch) {
+    void handlePostingPass(request, response, postingPassMatch[1]);
+    return;
+  }
+
+  const postingReopenMatch = /^\/api\/postings\/([^/]+)\/reopen$/.exec(path);
+  if (postingReopenMatch) {
+    void handlePostingReopen(request, response, postingReopenMatch[1]);
     return;
   }
 

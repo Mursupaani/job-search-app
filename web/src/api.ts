@@ -281,6 +281,52 @@ export async function markPostingApplied(
   return { status: "updated", posting: data };
 }
 
+/** Declines (passes on) a posting and cancels any active assessment job. */
+export async function passPosting(
+  id: number,
+  fetchFn: typeof fetch = fetch,
+): Promise<UpdatePostingResult> {
+  const response = await fetchFn(`/api/postings/${encodeURIComponent(String(id))}/pass`, {
+    method: "POST",
+    mode: "same-origin",
+    redirect: "error",
+  });
+  if (response.status === 401) return { status: "unauthenticated" };
+  if (response.status === 404) return { status: "not-found" };
+  if (!response.ok) {
+    return {
+      status: "validation-error",
+      message: await readErrorMessage(response, "Could not pass on posting."),
+    };
+  }
+  const data: unknown = await response.json();
+  if (!isSavedPosting(data)) throw new Error("Unexpected pass posting response");
+  return { status: "updated", posting: data };
+}
+
+/** Reopens a previously passed posting so it returns to active views. */
+export async function reopenPosting(
+  id: number,
+  fetchFn: typeof fetch = fetch,
+): Promise<UpdatePostingResult> {
+  const response = await fetchFn(`/api/postings/${encodeURIComponent(String(id))}/reopen`, {
+    method: "POST",
+    mode: "same-origin",
+    redirect: "error",
+  });
+  if (response.status === 401) return { status: "unauthenticated" };
+  if (response.status === 404) return { status: "not-found" };
+  if (!response.ok) {
+    return {
+      status: "validation-error",
+      message: await readErrorMessage(response, "Could not reopen posting."),
+    };
+  }
+  const data: unknown = await response.json();
+  if (!isSavedPosting(data)) throw new Error("Unexpected reopen posting response");
+  return { status: "updated", posting: data };
+}
+
 /** Enqueues a fresh assessment job for one posting. */
 export async function reassessPosting(
   id: number,

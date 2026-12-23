@@ -186,6 +186,10 @@ job per posting. See
 [posting_assessments_and_jobs.sql](../db/tests/posting_assessments_and_jobs.sql)
 alongside the earlier SQL suites.
 
+The [eleventh migration](../db/migrations/011_posting_pass_status.sql) adds
+nullable `job_postings.passed_at` with a check constraint enforcing mutual
+exclusivity with `applied_at`.
+
 ## Ownership of linked records
 
 Relationships between account-owned records must stay within one account. For

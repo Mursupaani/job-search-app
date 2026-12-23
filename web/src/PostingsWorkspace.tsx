@@ -642,7 +642,7 @@ export function PostingsWorkspace({
                             </p>
                           )}
 
-                          {(posting.assessment || posting.appliedAt) && (
+                          {(posting.assessment || posting.appliedAt || posting.passedAt) && (
                             <div className="mt-2 flex flex-wrap items-center gap-1.5">
                               {posting.assessment && (
                                 <Badge
@@ -662,10 +662,11 @@ export function PostingsWorkspace({
                                   S {formatScoreSummary(posting.assessment.skills)} · I {formatScoreSummary(posting.assessment.interests)} · P {formatScoreSummary(posting.assessment.practicalFit)}
                                 </span>
                               )}
-                              {posting.assessment?.isStale && !posting.appliedAt && (
+                              {posting.assessment?.isStale && !posting.appliedAt && !posting.passedAt && (
                                 <Badge variant="warning">Stale</Badge>
                               )}
                               {posting.appliedAt && <Badge variant="positive">Applied</Badge>}
+                              {posting.passedAt && <Badge variant="neutral">Passed</Badge>}
                             </div>
                           )}
 
