@@ -5,6 +5,7 @@ import { Badge } from "./components/ui/Badge.tsx";
 import { Button } from "./components/ui/Button.tsx";
 import { Tabs, type TabItem } from "./components/ui/Tabs.tsx";
 import type { ProfileTab } from "./hash-nav.ts";
+import { CvImportPanel } from "./CvImportPanel.tsx";
 import { ProfileDetailsSection } from "./ProfileDetailsSection.tsx";
 import { ProfileFactsSection } from "./ProfileFactsSection.tsx";
 import { ProfileLinksSection } from "./ProfileLinksSection.tsx";
@@ -216,6 +217,11 @@ export function CareerProfileWorkspace({
 
       {!loading && loadError === "" && (
         <div className="space-y-5">
+          <CvImportPanel
+            onImportComplete={() => void loadBundle(() => false)}
+            onSessionExpired={onSessionExpired}
+          />
+
           <Tabs
             tabs={tabs}
             activeTab={activeTab}

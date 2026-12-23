@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { Client } from "pg";
+import { hashPassword } from "../src/account-password.ts";
 import { createFictionalAccount } from "./fictional-account.ts";
 
 const origin = "https://127.0.0.1:3000";
@@ -472,4 +474,37 @@ test("POST /auth/sign-in sheds excess concurrent requests with 503 and Retry-Aft
   const cookie = assertSessionCookie(recovered.headers.get("set-cookie"));
   const cleanedUp = await signOut(cookie, { secFetchSite: "same-origin", accept: "application/json" });
   assert.equal(cleanedUp.status, 204);
+});
+
+test("ensureFictionalAccounts rolls back atomically on case-folded email conflict", async () => {
+  const { ensureFictionalAccounts } = await import("./fictional-account.ts");
+  const client = new Client({ connectionTimeoutMillis: 5000 });
+  const conflictUsername = `conflict-${randomBytes(4).toString("hex")}`;
+  await client.connect();
+  try {
+    await client.query(
+      "INSERT INTO accounts (username, sign_in_email, password_hash) VALUES ($1, $2, $3)",
+      [conflictUsername, "fictional.member@example.test", await hashPassword("ValidTestPassword123!")],
+    );
+
+    const beforeCount = await client.query<{ count: string }>(
+      "SELECT count(*)::text AS count FROM accounts WHERE username = 'fictional-pilot'",
+    );
+
+    await assert.rejects(
+      ensureFictionalAccounts({
+        adminPassword: "DisposableAdminPassword123!",
+        memberPassword: "DisposableMemberPassword123!",
+      }),
+      /conflicts with existing account/i,
+    );
+
+    const afterCount = await client.query<{ count: string }>(
+      "SELECT count(*)::text AS count FROM accounts WHERE username = 'fictional-pilot'",
+    );
+    assert.equal(afterCount.rows[0].count, beforeCount.rows[0].count);
+  } finally {
+    await client.query("DELETE FROM accounts WHERE username = $1", [conflictUsername]).catch(() => undefined);
+    await client.end();
+  }
 });

@@ -1,4 +1,5 @@
 import { readErrorMessage } from "./api.ts";
+import type { BackgroundJobView } from "./postings.ts";
 import {
   isCareerFact,
   isCareerProfile,
@@ -605,4 +606,107 @@ export function deleteCareerFact(
     "delete career fact",
     fetchFn,
   );
+}
+
+export interface UploadedCvFile {
+  id: number;
+  purpose: "cv_pdf";
+  originalFilename: string;
+  byteSize: number;
+  sha256Hex: string;
+  createdAt: string;
+}
+
+export type UploadCvFileResult =
+  | { status: "created"; file: UploadedCvFile; extractedText: string; pageCount: number }
+  | { status: "rejected"; message: string; fallback?: "paste_cv_text" }
+  | { status: "unauthenticated" };
+
+/** Lists private PDF CVs uploaded by the signed-in account. */
+export async function listCvFiles(
+  fetchFn: typeof fetch = fetch,
+): Promise<{ status: "ok"; files: UploadedCvFile[] } | { status: "unauthenticated" }> {
+  const response = await sameOriginGet("/api/profile/cv-files", fetchFn);
+  if (response.status === 401) return { status: "unauthenticated" };
+  if (!response.ok) throw new Error(`Unexpected CV files status: ${response.status}`);
+  const data = (await response.json()) as { files?: UploadedCvFile[] };
+  return { status: "ok", files: Array.isArray(data.files) ? data.files : [] };
+}
+
+/** Uploads a PDF CV (max 20 MB) for encrypted storage and sandboxed Layer 1 text extraction. */
+export async function uploadCvFile(
+  file: File,
+  fetchFn: typeof fetch = fetch,
+): Promise<UploadCvFileResult> {
+  const response = await fetchFn("/api/profile/cv-files", {
+    method: "POST",
+    mode: "same-origin",
+    redirect: "error",
+    headers: {
+      "Content-Type": "application/pdf",
+      "X-Filename": file.name.slice(0, 255),
+    },
+    body: file,
+  });
+  if (response.status === 401) return { status: "unauthenticated" };
+  if (!response.ok) {
+    let fallback: "paste_cv_text" | undefined;
+    let message = "Could not extract text from this PDF. Please use Paste CV text instead.";
+    try {
+      const payload = (await response.json()) as { error?: unknown; fallback?: unknown };
+      if (typeof payload.error === "string" && payload.error.trim()) {
+        message = payload.error;
+      }
+      if (payload.fallback === "paste_cv_text") {
+        fallback = "paste_cv_text";
+      }
+    } catch {
+      // keep fallback message
+    }
+    return { status: "rejected", message, fallback };
+  }
+  const data = (await response.json()) as {
+    file: UploadedCvFile;
+    extractedText: string;
+    pageCount: number;
+  };
+  return {
+    status: "created",
+    file: data.file,
+    extractedText: data.extractedText,
+    pageCount: data.pageCount,
+  };
+}
+
+/** Deletes a previously uploaded CV PDF file owned by the signed-in account. */
+export function deleteCvFile(
+  id: number,
+  fetchFn: typeof fetch = fetch,
+): Promise<DeleteResourceResult> {
+  return sameOriginDelete(
+    `/api/profile/cv-files/${encodeURIComponent(String(id))}`,
+    "delete CV file",
+    fetchFn,
+  );
+}
+
+/** Queues a Layer 2 CV extraction job from pasted or Layer 1-extracted CV text. */
+export async function startCvExtract(
+  input: { text: string; uploadedFileId?: number | null },
+  fetchFn: typeof fetch = fetch,
+): Promise<
+  | { status: "created"; job: BackgroundJobView }
+  | { status: "error"; message: string }
+  | { status: "unauthenticated" }
+> {
+  const response = await sameOriginJson("/api/profile/cv-extract", "POST", input, fetchFn);
+  if (response.status === 401) return { status: "unauthenticated" };
+  if (!response.ok) {
+    return {
+      status: "error",
+      message: await readErrorMessage(response, "Could not start CV extraction."),
+    };
+  }
+  const data = (await response.json()) as { job: BackgroundJobView };
+  return { status: "created", job: data.job };
 }

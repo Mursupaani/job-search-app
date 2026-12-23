@@ -155,6 +155,7 @@ export interface ProfileSkill {
   source: ProfileSource;
   confirmed: boolean;
   confirmedAt: string | null;
+  extractionNote?: string | null;
   factIds: number[];
   createdAt: string;
   updatedAt: string;
@@ -194,6 +195,7 @@ export interface CareerFact {
   source: ProfileSource;
   confirmed: boolean;
   confirmedAt: string | null;
+  extractionNote?: string | null;
   skillIds: number[];
   createdAt: string;
   updatedAt: string;

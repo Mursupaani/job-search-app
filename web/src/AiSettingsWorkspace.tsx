@@ -80,6 +80,7 @@ export function AiSettingsWorkspace({
   const [assessmentModel, setAssessmentModel] = useState("");
   const [draftingModel, setDraftingModel] = useState("");
   const [previewBeforeSend, setPreviewBeforeSend] = useState(false);
+  const [autoReassessOnProfileChange, setAutoReassessOnProfileChange] = useState(false);
   const [monthlyTokenLimit, setMonthlyTokenLimit] = useState("");
   const [capEnabled, setCapEnabled] = useState(false);
   const [capAmount, setCapAmount] = useState("");
@@ -115,6 +116,7 @@ export function AiSettingsWorkspace({
     setAssessmentModel(payload.settings.assessmentModel ?? "");
     setDraftingModel(payload.settings.draftingModel ?? "");
     setPreviewBeforeSend(payload.settings.previewBeforeSend);
+    setAutoReassessOnProfileChange(payload.settings.autoReassessOnProfileChange === true);
     setMonthlyTokenLimit(payload.settings.monthlyTokenLimit ?? "");
     setCapEnabled(payload.settings.monthlySpendingCapAmount !== null);
     setCapAmount(payload.settings.monthlySpendingCapAmount ?? "");
@@ -173,6 +175,7 @@ export function AiSettingsWorkspace({
       assessmentModel: assessmentModel.trim() || null,
       draftingModel: draftingModel.trim() || null,
       previewBeforeSend,
+      autoReassessOnProfileChange,
       monthlyTokenLimit: monthlyTokenLimit.trim() || null,
       monthlySpendingCapAmount: capEnabled ? capAmount.trim() || null : null,
       monthlySpendingCapCurrency: capEnabled ? capCurrency : null,
@@ -450,6 +453,21 @@ export function AiSettingsWorkspace({
                 <span className="font-medium text-ink-primary">Preview AI requests before sending</span>
                 <span className="mt-0.5 block text-xs text-ink-secondary">
                   Pauses every request after redaction so you can inspect the exact payload and complete Send → Confirm.
+                </span>
+              </span>
+            </label>
+
+            <label className="flex items-start gap-3 rounded-lg border border-border-subtle bg-surface-subtle p-3.5 text-sm">
+              <input
+                type="checkbox"
+                checked={autoReassessOnProfileChange}
+                onChange={(e) => setAutoReassessOnProfileChange(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-accent"
+              />
+              <span>
+                <span className="font-medium text-ink-primary">Auto-reassess unapplied postings on profile change</span>
+                <span className="mt-0.5 block text-xs text-ink-secondary">
+                  Off by default. When off, confirmed profile/skill edits mark unapplied postings stale for manual reassessment. When on, edits coalesce into one AI reassessment per unapplied posting after a 15-second debounce.
                 </span>
               </span>
             </label>

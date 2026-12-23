@@ -13,6 +13,11 @@ interface SavedPosting {
   createdAt: string;
 }
 
+function stripActiveJob(posting: SavedPosting): Record<string, unknown> {
+  const { activeJob: _ignored, ...rest } = posting as SavedPosting & { activeJob?: unknown };
+  return rest;
+}
+
 const accounts = new Map<string, ReturnType<typeof createFictionalAccount>>();
 function getAccount(username: string, email: string) {
   let account = accounts.get(username);
@@ -138,7 +143,7 @@ test("a signed-in account can save a posting and reopen it by ID", async () => {
   assert.equal(reopenedResponse.status, 200);
   assertSecurityHeaders(reopenedResponse.headers);
   assert.match(reopenedResponse.headers.get("content-type") ?? "", /^application\/json\b/);
-  assert.deepEqual(await reopenedResponse.json(), created);
+  assert.deepEqual(stripActiveJob(await reopenedResponse.json() as SavedPosting), stripActiveJob(created));
 
   const withoutUrlResponse = await createPosting(
     cookie,
@@ -155,7 +160,7 @@ test("a signed-in account can save a posting and reopen it by ID", async () => {
 
   const reopenedWithoutUrl = await getPosting(withoutUrlLocation, cookie);
   assert.equal(reopenedWithoutUrl.status, 200);
-  assert.deepEqual(await reopenedWithoutUrl.json(), withoutUrl);
+  assert.deepEqual(stripActiveJob(await reopenedWithoutUrl.json() as SavedPosting), stripActiveJob(withoutUrl));
 });
 
 test("postings are listed newest-first and isolated per account", async () => {
@@ -195,12 +200,14 @@ test("postings are listed newest-first and isolated per account", async () => {
   assert.equal(listAResponse.status, 200);
   assertSecurityHeaders(listAResponse.headers);
   const listA = await listAResponse.json() as { postings: SavedPosting[] };
-  assert.deepEqual(listA.postings.slice(0, 2), [secondA, firstA]);
+  assert.deepEqual(listA.postings.slice(0, 2).map(stripActiveJob), [secondA, firstA].map(stripActiveJob));
   assert.equal(listA.postings.some((posting) => posting.id === createdB.id), false);
 
   const listBResponse = await getPosting("/api/postings", cookieB);
   assert.equal(listBResponse.status, 200);
-  assert.deepEqual(await listBResponse.json(), { postings: [createdB] });
+  const listB = await listBResponse.json() as { postings: SavedPosting[]; counts?: unknown };
+  assert.deepEqual(listB.postings.map(stripActiveJob), [stripActiveJob(createdB)]);
+  assert.ok(listB.counts);
 
   const crossAccountResponse = await getPosting(`/api/postings/${firstA.id}`, cookieB);
   const missingResponse = await getPosting("/api/postings/999999", cookieB);
@@ -393,12 +400,14 @@ test("POST /api/postings saves trimmed optional companyName and positionTitle an
 
   const reopenedResponse = await getPosting(`/api/postings/${created.id}`, cookie);
   assert.equal(reopenedResponse.status, 200);
-  assert.deepEqual(await reopenedResponse.json(), created);
+  assert.deepEqual(stripActiveJob(await reopenedResponse.json() as SavedPosting), stripActiveJob(created));
 
   const listResponse = await getPosting("/api/postings", cookie);
   assert.equal(listResponse.status, 200);
   const list = await listResponse.json() as { postings: SavedPosting[] };
-  assert.deepEqual(list.postings.find((item) => item.id === created.id), created);
+  const foundCreated = list.postings.find((item) => item.id === created.id);
+  assert.ok(foundCreated);
+  assert.deepEqual(stripActiveJob(foundCreated), stripActiveJob(created));
 
   const max200Company = "C".repeat(200);
   const max200Title = "T".repeat(200);
@@ -540,12 +549,14 @@ test("PATCH /api/postings/:id supports partial updates, clearing, auth, CSRF, va
   const restored = await restoreResponse.json() as SavedPosting;
   const reopenedResponse = await getPosting(pathA, cookieA);
   assert.equal(reopenedResponse.status, 200);
-  assert.deepEqual(await reopenedResponse.json(), restored);
+  assert.deepEqual(stripActiveJob(await reopenedResponse.json() as SavedPosting), stripActiveJob(restored));
 
   const listAResponse = await getPosting("/api/postings", cookieA);
   assert.equal(listAResponse.status, 200);
   const listA = await listAResponse.json() as { postings: SavedPosting[] };
-  assert.deepEqual(listA.postings.find((item) => item.id === createdA.id), restored);
+  const foundRestored = listA.postings.find((item) => item.id === createdA.id);
+  assert.ok(foundRestored);
+  assert.deepEqual(stripActiveJob(foundRestored), stripActiveJob(restored));
 
   // Cross-account, missing, and invalid IDs return identical 404 responses and leave data unchanged.
   const crossAccountPatch = await patchPosting(
@@ -615,8 +626,9 @@ test("PATCH /api/postings/:id supports partial updates, clearing, auth, CSRF, va
     "{",
     "[]",
     JSON.stringify({}),
-    JSON.stringify({ originalText: "Should not update" }),
-    JSON.stringify({ companyName: "Ok", originalText: "Should not update" }),
+    JSON.stringify({ sourceUrl: "https://example.test/should-not-update" }),
+    JSON.stringify({ originalText: "   " }),
+    JSON.stringify({ companyName: "Ok", unexpectedField: "Should not update" }),
     JSON.stringify({ companyName: 123 }),
     JSON.stringify({ positionTitle: {} }),
     JSON.stringify({ companyName: "a".repeat(201) }),

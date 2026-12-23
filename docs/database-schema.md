@@ -167,6 +167,25 @@ until explicitly deleted by the owner. See
 `bash db/test-postgresql.sh` runs [uploaded_files.sql](../db/tests/uploaded_files.sql)
 alongside the earlier SQL suites.
 
+## Posting assessments and background jobs migration
+
+The [tenth migration](../db/migrations/010_posting_assessments_and_jobs.sql)
+extends `job_postings` with `applied_at`, `is_complete_override`, extracted
+`summary`, metadata (`location`, `work_arrangement`, `salary_range`,
+`contract_type`), dates (`publication_date`, `application_deadline_date`),
+`extracted_benefits`, `hints_at_unstated_benefits`, and
+`user_confirmed_details`. It adds `extraction_note` to `career_facts` and
+`skills`, adds `account_ai_settings.auto_reassess_on_profile_change` (default
+`false`), and creates `posting_assessments`, `assessment_criteria`, and
+`background_jobs` with composite owner-scoped foreign keys (using column-scoped
+`ON DELETE SET NULL (column)` for nullable links), finite numeric score bounds,
+and a partial unique index permitting at most one active `posting_assessment`
+job per posting. See
+[ADR 0007](adr/0007-posting-assessments-and-cv-extract.md).
+`bash db/test-postgresql.sh` runs
+[posting_assessments_and_jobs.sql](../db/tests/posting_assessments_and_jobs.sql)
+alongside the earlier SQL suites.
+
 ## Ownership of linked records
 
 Relationships between account-owned records must stay within one account. For

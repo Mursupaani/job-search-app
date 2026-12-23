@@ -1,6 +1,118 @@
 export const maxSourceUrlLength = 2048;
 export const maxPostingMetadataLength = 200;
 
+export type PostingViewFilter =
+  | "all"
+  | "matches"
+  | "needs_review"
+  | "incomplete"
+  | "below_minimums";
+
+export type MatchOutcome = "match" | "needs_review" | "below_minimums" | "incomplete";
+
+export interface ExtractedBenefit {
+  name: string;
+  condition: string | null;
+}
+
+export interface ScoreSummary {
+  min: number | null;
+  max: number | null;
+  value: number | null;
+  status: string;
+}
+
+export interface AssessmentCriterionView {
+  id: number;
+  criterionType: "skill" | "preference";
+  name: string;
+  skillImportance: "essential" | "bonus" | null;
+  skillMatch: "full" | "partial" | "gap" | "unknown" | null;
+  preferenceId: number | null;
+  preferencePool: string | null;
+  criterionKey: string | null;
+  qualitativeFit: string | null;
+  rating: number | null;
+  numericValue: number | null;
+  numericLow: number | null;
+  numericHigh: number | null;
+  numericUnit: string | null;
+  selectedOption: string | null;
+  dailyOfficeAccess: "confirmed" | "unclear" | "not_applicable" | null;
+  postingEvidence: string | null;
+  profileEvidence: string | null;
+}
+
+export interface PostingAssessmentView {
+  outcome: MatchOutcome;
+  skills: ScoreSummary;
+  interests: ScoreSummary;
+  practicalFit: ScoreSummary;
+  scoreBreakdown: Record<string, unknown>;
+  reviewSummary: string | null;
+  isStale: boolean;
+  assessedAt: string;
+  recalculatedAt: string;
+  criteria?: AssessmentCriterionView[];
+}
+
+export interface JobAiRequestSummary {
+  attemptId: string;
+  taskType: string;
+  modelId: string;
+  status: string;
+  requiresPreview: boolean;
+  payloadHashHex: string | null;
+  maxOutputTokens: number;
+  estimatedInputTokens: number;
+  blockReason: string | null;
+  errorCode: string | null;
+  redactedPreview?: {
+    systemInstruction: string;
+    promptText: string;
+    maxOutputTokens: number;
+    modelId: string;
+  } | null;
+  uncertainSpans?: Array<{
+    id: string;
+    kind: string;
+    start: number;
+    end: number;
+    text: string;
+    snippet: string;
+    reason: string;
+    suggestedReplacement: string;
+  }>;
+  autoRedactions?: number;
+  confirmNonce?: string;
+}
+
+export interface BackgroundJobView {
+  id: number;
+  jobType: "posting_assessment" | "cv_extract";
+  postingId: number | null;
+  uploadedFileId: number | null;
+  status: string;
+  aiRequestAttemptId: string | null;
+  resultSummary: Record<string, unknown> | null;
+  errorMessage: string | null;
+  runAfter: string;
+  attempts: number;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+  aiRequest?: JobAiRequestSummary | null;
+}
+
+export interface PostingViewCounts {
+  all: number;
+  matches: number;
+  needsReview: number;
+  incomplete: number;
+  belowMinimums: number;
+  staleCount: number;
+}
+
 export interface SavedPosting {
   id: number;
   originalText: string;
@@ -8,6 +120,20 @@ export interface SavedPosting {
   companyName: string | null;
   positionTitle: string | null;
   createdAt: string;
+  appliedAt?: string | null;
+  isCompleteOverride?: boolean;
+  summary?: string | null;
+  location?: string | null;
+  workArrangement?: string | null;
+  salaryRange?: string | null;
+  contractType?: string | null;
+  publicationDate?: string | null;
+  applicationDeadlineDate?: string | null;
+  extractedBenefits?: ExtractedBenefit[];
+  hintsAtUnstatedBenefits?: boolean;
+  userConfirmedDetails?: Record<string, unknown>;
+  assessment?: PostingAssessmentView | null;
+  activeJob?: BackgroundJobView | null;
 }
 
 export type PostingMetadataFieldErrors = {
@@ -289,6 +415,61 @@ export function formatSourceHostname(rawUrl: string | null | undefined): string 
   } catch {
     return null;
   }
+}
+
+/** Computes view counts (Matches, Needs review, Incomplete, Below minimums, All, Stale). */
+export function computePostingViewCounts(postings: readonly SavedPosting[]): PostingViewCounts {
+  const counts: PostingViewCounts = {
+    all: postings.length,
+    matches: 0,
+    needsReview: 0,
+    incomplete: 0,
+    belowMinimums: 0,
+    staleCount: 0,
+  };
+  for (const p of postings) {
+    const outcome = p.assessment?.outcome;
+    if (outcome === "match") counts.matches += 1;
+    else if (outcome === "needs_review") counts.needsReview += 1;
+    else if (outcome === "incomplete") counts.incomplete += 1;
+    else if (outcome === "below_minimums") counts.belowMinimums += 1;
+    if (p.assessment?.isStale && !p.appliedAt) counts.staleCount += 1;
+  }
+  return counts;
+}
+
+/** Filters postings by outcome view tab. */
+export function filterPostingsByView(
+  postings: readonly SavedPosting[],
+  view: PostingViewFilter,
+): SavedPosting[] {
+  if (view === "all") return [...postings];
+  if (view === "matches") return postings.filter((p) => p.assessment?.outcome === "match");
+  if (view === "needs_review") return postings.filter((p) => p.assessment?.outcome === "needs_review");
+  if (view === "incomplete") return postings.filter((p) => p.assessment?.outcome === "incomplete");
+  return postings.filter((p) => p.assessment?.outcome === "below_minimums");
+}
+
+/** Formats a category score or [min–max] range as a compact percentage string. */
+export function formatScoreSummary(score: ScoreSummary | undefined | null): string {
+  if (!score || score.status === "not_applicable") {
+    return "N/A";
+  }
+  if (score.value !== null) {
+    return `${Math.round(score.value * 100)}%`;
+  }
+  if (score.min !== null && score.max !== null) {
+    return `${Math.round(score.min * 100)}–${Math.round(score.max * 100)}%`;
+  }
+  return "Unknown";
+}
+
+/** Formats a human-readable label for a posting assessment outcome. */
+export function formatOutcomeLabel(outcome: MatchOutcome): string {
+  if (outcome === "match") return "Match";
+  if (outcome === "needs_review") return "Needs review";
+  if (outcome === "incomplete") return "Incomplete";
+  return "Below minimums";
 }
 
 /** Filters saved postings client-side by case-insensitive substring match against title, company, text, or URL. */

@@ -423,7 +423,7 @@ export async function ensureFictionalAccounts(
     try {
       for (const spec of FICTIONAL_ACCOUNTS) {
         const existing = await client.query<{ id: number; username: string; sign_in_email: string }>(
-          "SELECT id, username, sign_in_email FROM accounts WHERE username = $1 OR lower(sign_in_email) = lower($2)",
+          "SELECT id, username, sign_in_email FROM accounts WHERE username = $1 OR casefold(sign_in_email) = casefold($2)",
           [spec.username, spec.email],
         );
         const supplied = spec.role === "admin" ? options.adminPassword : options.memberPassword;

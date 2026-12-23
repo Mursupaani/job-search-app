@@ -1,4 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { wakeSharedBackgroundWorker } from "./background-worker.ts";
+import { handleProfileOrPreferenceEvidenceChange, recalculateAllUnappliedPostings } from "./posting-assessments.ts";
 import { type QueryExecutor, withTransaction } from "./db.ts";
 import {
   isJsonContentType,
@@ -1143,7 +1145,11 @@ async function putMatchingSettings(request: IncomingMessage, response: ServerRes
     }
 
     const session = await runWithSession(request, (client, accountId) =>
-      upsertSettingsRow(client, accountId, input.value, false),
+      withTransaction(async (tx) => {
+        const settings = await upsertSettingsRow(tx, accountId, input.value, false);
+        await recalculateAllUnappliedPostings(tx, accountId);
+        return settings;
+      }),
     );
     if (!session.authenticated) {
       sendJson(response, 401, { error: "Sign in first" });
@@ -1195,18 +1201,21 @@ async function createPreference(request: IncomingMessage, response: ServerRespon
         await lockAccount(tx, accountId);
         const created = await insertPreferenceRow(tx, accountId, input.value);
         await assertPoolWeightsValid(tx, accountId);
-        return created;
+        await recalculateAllUnappliedPostings(tx, accountId);
+        const evidence = await handleProfileOrPreferenceEvidenceChange(tx, accountId);
+        return { created, wake: evidence.queuedJobIds.length > 0 };
       }),
     );
     if (!session.authenticated) {
       sendJson(response, 401, { error: "Sign in first" });
       return;
     }
+    if (session.result.wake) wakeSharedBackgroundWorker();
     sendJson(
       response,
       201,
-      { preference: session.result },
-      { Location: `/api/matching/preferences/${session.result.id}` },
+      { preference: session.result.created },
+      { Location: `/api/matching/preferences/${session.result.created.id}` },
     );
   } catch (error) {
     handleMatchingError(response, "POST /api/matching/preferences", error, "Could not create preference");
@@ -1235,12 +1244,23 @@ async function updatePreferenceById(
       }
       return withTransaction(async (tx) => {
         await lockAccount(tx, accountId);
+        const prevRes = await tx.query<{ label: string }>(
+          "SELECT label FROM preferences WHERE id = $1 AND account_id = $2",
+          [preferenceId, accountId],
+        );
+        const prevLabel = prevRes.rows[0]?.label;
         const updated = await updatePreferenceRow(tx, accountId, preferenceId, input.value);
         if (!updated) {
           throw new NotFoundError("Preference not found");
         }
         await assertPoolWeightsValid(tx, accountId);
-        return updated;
+        await recalculateAllUnappliedPostings(tx, accountId);
+        let wake = false;
+        if (prevLabel !== undefined && prevLabel !== updated.label) {
+          const evidence = await handleProfileOrPreferenceEvidenceChange(tx, accountId);
+          wake = evidence.queuedJobIds.length > 0;
+        }
+        return { updated, wake };
       });
     });
 
@@ -1252,7 +1272,8 @@ async function updatePreferenceById(
       sendJson(response, 404, { error: "Preference not found" });
       return;
     }
-    sendJson(response, 200, { preference: session.result });
+    if (session.result.wake) wakeSharedBackgroundWorker();
+    sendJson(response, 200, { preference: session.result.updated });
   } catch (error) {
     handleMatchingError(response, "PUT /api/matching/preferences/:id", error, "Could not update preference");
   }
@@ -1277,7 +1298,11 @@ async function deletePreferenceById(
         `DELETE FROM preferences WHERE id = $1 AND account_id = $2`,
         [preferenceId, accountId],
       );
-      return (deleted.rowCount ?? 0) > 0;
+      if ((deleted.rowCount ?? 0) > 0) {
+        await recalculateAllUnappliedPostings(client, accountId);
+        return true;
+      }
+      return false;
     });
 
     if (!session.authenticated) {
@@ -1496,8 +1521,12 @@ async function confirmInterview(request: IncomingMessage, response: ServerRespon
         const preferences = await assertPoolWeightsValid(tx, accountId);
         const settings = await upsertSettingsRow(tx, accountId, mergedInput.value, true);
         await tx.query(`DELETE FROM matching_interview_drafts WHERE account_id = $1`, [accountId]);
+        await recalculateAllUnappliedPostings(tx, accountId);
+        const evidence = payload.value.upsert.some((u) => u.id === null)
+          ? await handleProfileOrPreferenceEvidenceChange(tx, accountId)
+          : { queuedJobIds: [] as number[] };
 
-        return { settings, preferences, interviewDraft: null };
+        return { settings, preferences, interviewDraft: null, wake: evidence.queuedJobIds.length > 0 };
       }),
     );
 
@@ -1505,7 +1534,12 @@ async function confirmInterview(request: IncomingMessage, response: ServerRespon
       sendJson(response, 401, { error: "Sign in first" });
       return;
     }
-    sendJson(response, 200, session.result);
+    if (session.result.wake) wakeSharedBackgroundWorker();
+    sendJson(response, 200, {
+      settings: session.result.settings,
+      preferences: session.result.preferences,
+      interviewDraft: null,
+    });
   } catch (error) {
     handleMatchingError(response, "POST /api/matching/interview/confirm", error, "Could not confirm interview settings");
   }
