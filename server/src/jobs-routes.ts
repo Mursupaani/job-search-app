@@ -20,7 +20,7 @@ import { enqueuePostingAssessmentJob } from "./posting-assessments.ts";
 export interface JobRow {
   id: number;
   owner_id: number;
-  job_type: "posting_assessment" | "cv_extract";
+  job_type: "posting_assessment" | "cv_extract" | "cv_draft" | "cover_letter_draft" | "consistency_check";
   posting_id: number | null;
   uploaded_file_id: number | null;
   status: string;
@@ -36,7 +36,7 @@ export interface JobRow {
 
 export interface JobPublicView {
   id: number;
-  jobType: "posting_assessment" | "cv_extract";
+  jobType: "posting_assessment" | "cv_extract" | "cv_draft" | "cover_letter_draft" | "consistency_check";
   postingId: number | null;
   uploadedFileId: number | null;
   status: string;
@@ -153,7 +153,13 @@ export async function handleJobsRequest(
           params.push(postingIdFilter);
           clauses.push(`posting_id = $${params.length}`);
         }
-        if (jobTypeParam === "posting_assessment" || jobTypeParam === "cv_extract") {
+        if (
+          jobTypeParam === "posting_assessment" ||
+          jobTypeParam === "cv_extract" ||
+          jobTypeParam === "cv_draft" ||
+          jobTypeParam === "cover_letter_draft" ||
+          jobTypeParam === "consistency_check"
+        ) {
           params.push(jobTypeParam);
           clauses.push(`job_type = $${params.length}`);
         }

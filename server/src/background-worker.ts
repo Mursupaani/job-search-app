@@ -14,6 +14,29 @@ import {
   POSTING_ASSESSMENT_RESPONSE_SCHEMA,
   POSTING_ASSESSMENT_SYSTEM_INSTRUCTION,
 } from "./assessment-schemas.ts";
+import {
+  buildConsistencyCheckPrompt,
+  buildCoverLetterDraftPrompt,
+  buildCvDraftPrompt,
+  CONSISTENCY_CHECK_RESPONSE_SCHEMA,
+  CONSISTENCY_CHECK_SYSTEM_INSTRUCTION,
+  COVER_LETTER_DRAFT_RESPONSE_SCHEMA,
+  COVER_LETTER_DRAFT_SYSTEM_INSTRUCTION,
+  CV_DRAFT_RESPONSE_SCHEMA,
+  CV_DRAFT_SYSTEM_INSTRUCTION,
+  isDocumentLanguage,
+  isWritingStyle,
+  type WritingStyle,
+} from "./drafting-schemas.ts";
+import {
+  applyConsistencyCheckAiResponse,
+  applyCoverLetterDraftAiResponse,
+  applyCvDraftAiResponse,
+  enqueueDraftingJob,
+  extractDocumentWordingText,
+  listDocumentsForPosting,
+  loadDocumentById,
+} from "./documents.ts";
 import { getPool, withTransaction, type QueryExecutor } from "./db.ts";
 import { logServerError } from "./http-response.ts";
 import {
@@ -27,11 +50,19 @@ const DEFAULT_LEASE_MS = 90_000;
 const REQUEUE_DELAY_SECONDS = 30;
 const MAX_ASSESSMENT_OUTPUT_TOKENS = 16_384;
 const MAX_CV_EXTRACT_OUTPUT_TOKENS = 16_384;
+const MAX_DRAFTING_OUTPUT_TOKENS = 16_384;
+
+type BackgroundJobType =
+  | "posting_assessment"
+  | "cv_extract"
+  | "cv_draft"
+  | "cover_letter_draft"
+  | "consistency_check";
 
 interface ClaimedJobRow {
   id: number;
   owner_id: number;
-  job_type: "posting_assessment" | "cv_extract";
+  job_type: BackgroundJobType;
   posting_id: number | null;
   uploaded_file_id: number | null;
   status: string;
@@ -128,6 +159,28 @@ async function resolveModelForAccount(
     `SELECT model_id
      FROM model_prices
      WHERE supports_assessment = true
+     ORDER BY model_id ASC
+     LIMIT 1`,
+  );
+  return fallbackRes.rows[0]?.model_id ?? null;
+}
+
+async function resolveDraftingModelForAccount(
+  db: QueryExecutor,
+  ownerId: number,
+): Promise<string | null> {
+  const prefRes = await db.query<{ drafting_model: string | null }>(
+    `SELECT drafting_model FROM account_ai_settings WHERE account_id = $1`,
+    [ownerId],
+  );
+  const chosen = prefRes.rows[0]?.drafting_model;
+  if (chosen) {
+    return chosen;
+  }
+  const fallbackRes = await db.query<{ model_id: string }>(
+    `SELECT model_id
+     FROM model_prices
+     WHERE supports_drafting = true
      ORDER BY model_id ASC
      LIMIT 1`,
   );
@@ -334,10 +387,18 @@ export class BackgroundWorker {
     let attemptId = job.ai_request_attempt_id;
 
     if (!attemptId) {
-      const modelId = await resolveModelForAccount(this.pool, job.owner_id);
+      const isDraftingJob =
+        job.job_type === "cv_draft" ||
+        job.job_type === "cover_letter_draft" ||
+        job.job_type === "consistency_check";
+      const modelId = isDraftingJob
+        ? await resolveDraftingModelForAccount(this.pool, job.owner_id)
+        : await resolveModelForAccount(this.pool, job.owner_id);
       if (!modelId) {
         await markJobFinished(this.pool, job.id, "failed_terminal", {
-          errorMessage: "No assessment model configured. Configure a model in AI settings.",
+          errorMessage: isDraftingJob
+            ? "No drafting model configured. Configure a model in AI settings."
+            : "No assessment model configured. Configure a model in AI settings.",
         });
         return;
       }
@@ -379,6 +440,112 @@ export class BackgroundWorker {
         responseJsonSchema = POSTING_ASSESSMENT_RESPONSE_SCHEMA;
         includeConfirmedProfile = true;
         maxOutputTokens = MAX_ASSESSMENT_OUTPUT_TOKENS;
+      } else if (job.job_type === "cv_draft" && job.posting_id !== null) {
+        const postingRes = await this.pool.query<{ original_text: string }>(
+          `SELECT original_text FROM job_postings WHERE id = $1 AND owner_id = $2`,
+          [job.posting_id, job.owner_id],
+        );
+        const posting = postingRes.rows[0];
+        if (!posting) {
+          await markJobFinished(this.pool, job.id, "cancelled", { errorMessage: "Posting not found." });
+          return;
+        }
+        const language = isDocumentLanguage(job.input_payload?.language) ? job.input_payload.language : "en";
+        const writingStyle: WritingStyle = isWritingStyle(job.input_payload?.writingStyle)
+          ? job.input_payload.writingStyle
+          : "direct_and_concise";
+        const startingDocumentId =
+          typeof job.input_payload?.startingDocumentId === "number"
+            ? job.input_payload.startingDocumentId
+            : null;
+        let startingCvJson: string | null = null;
+        if (startingDocumentId) {
+          const startDoc = await loadDocumentById(this.pool, job.owner_id, startingDocumentId);
+          if (startDoc && startDoc.docType === "cv" && startDoc.currentVersion) {
+            startingCvJson = JSON.stringify(startDoc.currentVersion.content);
+          }
+        }
+        systemInstruction = CV_DRAFT_SYSTEM_INSTRUCTION;
+        promptText = buildCvDraftPrompt({
+          language,
+          writingStyle,
+          redactedPostingText: posting.original_text,
+          redactedProfileText: "(Included below from confirmed career profile.)",
+          redactedStartingCvJson: startingCvJson,
+        });
+        responseJsonSchema = CV_DRAFT_RESPONSE_SCHEMA;
+        includeConfirmedProfile = true;
+        maxOutputTokens = MAX_DRAFTING_OUTPUT_TOKENS;
+      } else if (job.job_type === "cover_letter_draft" && job.posting_id !== null) {
+        const postingRes = await this.pool.query<{ original_text: string }>(
+          `SELECT original_text FROM job_postings WHERE id = $1 AND owner_id = $2`,
+          [job.posting_id, job.owner_id],
+        );
+        const posting = postingRes.rows[0];
+        if (!posting) {
+          await markJobFinished(this.pool, job.id, "cancelled", { errorMessage: "Posting not found." });
+          return;
+        }
+        const language = isDocumentLanguage(job.input_payload?.language) ? job.input_payload.language : "en";
+        const writingStyle: WritingStyle = isWritingStyle(job.input_payload?.writingStyle)
+          ? job.input_payload.writingStyle
+          : "direct_and_concise";
+        const docs = await listDocumentsForPosting(this.pool, job.owner_id, job.posting_id);
+        const cvDoc = docs.find((d) => d.docType === "cv");
+        const cvWording = cvDoc?.currentVersion
+          ? extractDocumentWordingText("cv", cvDoc.currentVersion.content)
+          : null;
+        const startingDocumentId =
+          typeof job.input_payload?.startingDocumentId === "number"
+            ? job.input_payload.startingDocumentId
+            : null;
+        let startingLetterJson: string | null = null;
+        if (startingDocumentId) {
+          const startDoc = await loadDocumentById(this.pool, job.owner_id, startingDocumentId);
+          if (startDoc && startDoc.docType === "cover_letter" && startDoc.currentVersion) {
+            startingLetterJson = extractDocumentWordingText("cover_letter", startDoc.currentVersion.content);
+          }
+        }
+        systemInstruction = COVER_LETTER_DRAFT_SYSTEM_INSTRUCTION;
+        promptText = buildCoverLetterDraftPrompt({
+          language,
+          writingStyle,
+          redactedPostingText: posting.original_text,
+          redactedProfileText: "(Included below from confirmed career profile.)",
+          redactedCvWording: cvWording,
+          redactedStartingLetterJson: startingLetterJson,
+        });
+        responseJsonSchema = COVER_LETTER_DRAFT_RESPONSE_SCHEMA;
+        includeConfirmedProfile = true;
+        maxOutputTokens = MAX_DRAFTING_OUTPUT_TOKENS;
+      } else if (job.job_type === "consistency_check" && job.posting_id !== null) {
+        const docs = await listDocumentsForPosting(this.pool, job.owner_id, job.posting_id);
+        const cvDoc = docs.find((d) => d.docType === "cv");
+        const letterDoc = docs.find((d) => d.docType === "cover_letter");
+        if (!cvDoc?.currentVersion && !letterDoc?.currentVersion) {
+          await markJobFinished(this.pool, job.id, "cancelled", {
+            errorMessage: "No drafts exist to check.",
+          });
+          return;
+        }
+        await this.pool.query(
+          `UPDATE documents SET consistency_status = 'checking', updated_at = CURRENT_TIMESTAMP
+           WHERE owner_id = $1 AND posting_id = $2`,
+          [job.owner_id, job.posting_id],
+        );
+        systemInstruction = CONSISTENCY_CHECK_SYSTEM_INSTRUCTION;
+        promptText = buildConsistencyCheckPrompt({
+          redactedProfileText: "(Included below from confirmed career profile.)",
+          redactedCvWording: cvDoc?.currentVersion
+            ? extractDocumentWordingText("cv", cvDoc.currentVersion.content)
+            : null,
+          redactedCoverLetterWording: letterDoc?.currentVersion
+            ? extractDocumentWordingText("cover_letter", letterDoc.currentVersion.content)
+            : null,
+        });
+        responseJsonSchema = CONSISTENCY_CHECK_RESPONSE_SCHEMA;
+        includeConfirmedProfile = true;
+        maxOutputTokens = MAX_DRAFTING_OUTPUT_TOKENS;
       } else {
         const cvText = typeof job.input_payload?.text === "string" ? job.input_payload.text : "";
         if (!cvText.trim()) {
@@ -420,7 +587,7 @@ export class BackgroundWorker {
       await this.pool.query(
         `UPDATE background_jobs
          SET ai_request_attempt_id = $2,
-             input_payload = NULL,
+             input_payload = CASE WHEN job_type IN ('cv_draft', 'cover_letter_draft', 'consistency_check') THEN input_payload ELSE NULL END,
              updated_at = CURRENT_TIMESTAMP
          WHERE id = $1`,
         [job.id, attemptId],
@@ -514,6 +681,136 @@ export class BackgroundWorker {
           resultSummary: applied.skippedFrozen
             ? { skippedFrozen: true }
             : { outcome: applied.outcome },
+        });
+      } else if (job.job_type === "cv_draft" && job.posting_id !== null) {
+        const language = isDocumentLanguage(job.input_payload?.language) ? job.input_payload.language : "en";
+        const writingStyle: WritingStyle = isWritingStyle(job.input_payload?.writingStyle)
+          ? job.input_payload.writingStyle
+          : "direct_and_concise";
+        const startingDocumentId =
+          typeof job.input_payload?.startingDocumentId === "number"
+            ? job.input_payload.startingDocumentId
+            : null;
+        const chainCoverLetter = job.input_payload?.chainCoverLetter === true;
+        const coverLetterStyle: WritingStyle = isWritingStyle(job.input_payload?.coverLetterWritingStyle)
+          ? job.input_payload.coverLetterWritingStyle
+          : writingStyle;
+        const startingCoverLetterId =
+          typeof job.input_payload?.startingCoverLetterId === "number"
+            ? job.input_payload.startingCoverLetterId
+            : null;
+        let result: { documentId: number; versionId: number };
+        try {
+          result = await withTransaction(
+            async (client) => {
+              const applied = await applyCvDraftAiResponse(client, {
+                ownerId: job.owner_id,
+                postingId: job.posting_id!,
+                language,
+                writingStyle,
+                startingDocumentId,
+                rawJsonText: responseText,
+              });
+              if (chainCoverLetter) {
+                await enqueueDraftingJob(client, {
+                  ownerId: job.owner_id,
+                  postingId: job.posting_id!,
+                  jobType: "cover_letter_draft",
+                  inputPayload: {
+                    language,
+                    writingStyle: coverLetterStyle,
+                    ...(startingCoverLetterId ? { startingDocumentId: startingCoverLetterId } : {}),
+                  },
+                });
+              } else {
+                await enqueueDraftingJob(client, {
+                  ownerId: job.owner_id,
+                  postingId: job.posting_id!,
+                  jobType: "consistency_check",
+                });
+              }
+              return applied;
+            },
+            this.pool,
+          );
+        } catch (error) {
+          const hitLimit =
+            finalState.outputTokens !== null &&
+            finalState.outputTokens + (finalState.thinkingTokens ?? 0) >= finalState.maxOutputTokens - 64;
+          await markJobFinished(this.pool, job.id, "failed_terminal", {
+            errorMessage: hitLimit
+              ? "AI response hit the output token limit before finishing JSON. Try again or pick a faster model."
+              : error instanceof Error ? error.message.slice(0, 500) : "Could not parse AI CV draft response.",
+          });
+          return;
+        }
+        await markJobFinished(this.pool, job.id, "succeeded", {
+          resultSummary: { documentId: result.documentId, versionId: result.versionId, chainedCoverLetter: chainCoverLetter },
+        });
+      } else if (job.job_type === "cover_letter_draft" && job.posting_id !== null) {
+        const language = isDocumentLanguage(job.input_payload?.language) ? job.input_payload.language : "en";
+        const writingStyle: WritingStyle = isWritingStyle(job.input_payload?.writingStyle)
+          ? job.input_payload.writingStyle
+          : "direct_and_concise";
+        let result: { documentId: number; versionId: number };
+        try {
+          result = await withTransaction(
+            async (client) => {
+              const applied = await applyCoverLetterDraftAiResponse(client, {
+                ownerId: job.owner_id,
+                postingId: job.posting_id!,
+                language,
+                writingStyle,
+                rawJsonText: responseText,
+              });
+              await enqueueDraftingJob(client, {
+                ownerId: job.owner_id,
+                postingId: job.posting_id!,
+                jobType: "consistency_check",
+              });
+              return applied;
+            },
+            this.pool,
+          );
+        } catch (error) {
+          const hitLimit =
+            finalState.outputTokens !== null &&
+            finalState.outputTokens + (finalState.thinkingTokens ?? 0) >= finalState.maxOutputTokens - 64;
+          await markJobFinished(this.pool, job.id, "failed_terminal", {
+            errorMessage: hitLimit
+              ? "AI response hit the output token limit before finishing JSON. Try again or pick a faster model."
+              : error instanceof Error ? error.message.slice(0, 500) : "Could not parse AI cover letter draft response.",
+          });
+          return;
+        }
+        await markJobFinished(this.pool, job.id, "succeeded", {
+          resultSummary: { documentId: result.documentId, versionId: result.versionId },
+        });
+      } else if (job.job_type === "consistency_check" && job.posting_id !== null) {
+        let result: { status: string; findingsCount: number };
+        try {
+          result = await withTransaction(
+            (client) =>
+              applyConsistencyCheckAiResponse(client, {
+                ownerId: job.owner_id,
+                postingId: job.posting_id!,
+                rawJsonText: responseText,
+              }),
+            this.pool,
+          );
+        } catch (error) {
+          await this.pool.query(
+            `UPDATE documents SET consistency_status = 'failed', updated_at = CURRENT_TIMESTAMP
+             WHERE owner_id = $1 AND posting_id = $2`,
+            [job.owner_id, job.posting_id],
+          );
+          await markJobFinished(this.pool, job.id, "failed_terminal", {
+            errorMessage: error instanceof Error ? error.message.slice(0, 500) : "Could not parse consistency check response.",
+          });
+          return;
+        }
+        await markJobFinished(this.pool, job.id, "succeeded", {
+          resultSummary: { consistencyStatus: result.status, findingsCount: result.findingsCount },
         });
       } else {
         const applied = await withTransaction(

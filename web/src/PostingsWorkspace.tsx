@@ -22,6 +22,7 @@ import {
   updatePosting,
 } from "./api.ts";
 import { PostingAssessmentPanel } from "./PostingAssessmentPanel.tsx";
+import { PostingDraftsPanel } from "./PostingDraftsPanel.tsx";
 import { AlertBanner } from "./components/ui/AlertBanner.tsx";
 import { Badge } from "./components/ui/Badge.tsx";
 import { Button } from "./components/ui/Button.tsx";
@@ -1002,6 +1003,14 @@ export function PostingsWorkspace({
                     onReloadPosting={(id) => void handleReloadPosting(id)}
                     onSessionExpired={onSessionExpired}
                   />
+
+                  <div className="border-t border-border-subtle p-5">
+                    <PostingDraftsPanel
+                      key={reopenedPosting.id}
+                      posting={reopenedPosting}
+                      onSessionExpired={onSessionExpired}
+                    />
+                  </div>
 
                   <div className="p-5">
                     <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-primary">
