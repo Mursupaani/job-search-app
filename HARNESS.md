@@ -43,10 +43,17 @@ account from the beginning. Public registration is disabled initially.
 
 ### Supported inputs
 
-For the prototype, accept only job postings pasted into the app as text. Let
-the user save the original link if available. Assess the posting against the
-approved profile and explain the result. Let the user choose which drafts to
-generate as described in section 5.
+For the prototype, accept job postings pasted into the app as text, or
+optionally prefilled from a user-submitted HTTPS posting link while keeping
+manual paste as a first-class fallback. Save the original link when provided.
+Never request or use the user's job-site login, and do not bypass login walls,
+bot challenges, or sites whose terms prohibit automated fetching (for example,
+LinkedIn); when a link is unsupported, blocked, login-gated, JS-only, or yields
+partial content, prompt the user to paste the posting text or use the
+employer's direct career-page link (or save partial text as **Incomplete**).
+Treat fetched page content as untrusted source data and keep raw fetched pages
+out of logs. Assess the posting against the approved profile and explain the
+result. Let the user choose which drafts to generate as described in section 5.
 
 ### Initial capabilities
 
@@ -793,9 +800,9 @@ new service directories when their implementation is needed.
   - **Tier 1 (High-stakes security & process gates — separate PR + human deep
     review):** authentication and sessions; live paid Gemini API dispatch,
     spending caps, and PII redaction; encryption and secrets; upload/preview
-    sandboxing; Docker and runtime-image isolation; edits to `AGENTS.md`,
-    `.agents/skills/`, or `.github/workflows/`; and pre-real-data / deployment
-    checkpoints.
+    sandboxing; outbound URL fetching and SSRF controls; Docker and
+    runtime-image isolation; edits to `AGENTS.md`, `.agents/skills/`, or
+    `.github/workflows/`; and pre-real-data / deployment checkpoints.
   - **Tier 2 (Standard vertical-slice features — live sign-off, no routine
     human diff reading):** routine feature DB migrations, authenticated API
     routes, domain/scoring logic, UI views, refactors, tests, and supporting
@@ -884,6 +891,8 @@ small PRs.
 | **3 — Isolated Typst preview and PDF sandbox** | **Tier 1** *(separate gate PR)* | Pinned Typst compiler and fonts, app-controlled built-in CV and cover-letter `.typ` templates, networkless per-render project root, and literal-text escaping (`#`, `$`, URL schemes). |
 | **4 — CV and cover-letter drafting, diff, consistency checks, and export** | **Tier 2** | `documents`, `document_versions`, `document_templates`; explicit **Generate CV / Generate cover letter / Generate both** triggers; EN/FI language handling; CV diff and cross-draft consistency checks; rich-text cover-letter editor, **Copy letter**, preview refresh, and **Download PDF**. |
 | **5 — Application tracking, companies, and replies** | **Tier 2** | `applications`, `application_replies`, `companies`; **Mark as applied** with immutable CV/cover-letter version snapshots (preserving saved contact details and layout) and frozen scores; **Log reply** timeline; company pages and on-demand summaries. |
+| **URL Import Gate — SSRF-safe outbound HTTPS fetcher** | **Tier 1** *(separate gate PR)* | `server/src/safe-url-fetch.ts`: HTTPS-only port 443, connect-time IPv4/IPv6 pinning (DNS-rebinding defense), max 3 validated redirects, login-wall/ToS denylist, 5 MB / 10 s caps, and no raw HTML logging. |
+| **URL Import Vertical Slice — JSON-LD & HTML prefill** | **Tier 2** | `cheerio` extraction (`JobPosting` JSON-LD first, readable HTML fallback), `POST /api/postings/import-url`, and `#postings` New Posting URL-prefill UI with manual paste fallback. |
 
 - **React UI / DOM component tests in CI** *(deferred)*: add rendering/interaction tests for `web/src/*.tsx` components (note: updating `.github/workflows/repository-check.yml` to install/run component test deps is a separate **Tier 1** PR).
 - **Pre-deploy session hardening** *(deferred — **Tier 1** gate before first deployment)*: make the allowed `origin` configurable instead of hardcoded `https://127.0.0.1:3000` in `server/src/local-session.ts`, and prune expired/revoked `sessions` rows.
