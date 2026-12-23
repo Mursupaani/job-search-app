@@ -4,6 +4,7 @@ import { recoverStaleDispatchingRequests } from "./ai-gateway.ts";
 import { pruneExpiredAiRequests } from "./ai-limits.ts";
 import { handleAdminAiRequest, handleAiRequest } from "./ai-routes.ts";
 import { handleProfileRequest } from "./career-profile.ts";
+import { handleCvFilesRequest } from "./cv-files.ts";
 import { closePool, getPool } from "./db.ts";
 import { refreshEcbRateIfStale } from "./ecb-rates.ts";
 import { handlePostingById, handlePostingsCollection } from "./job-postings.ts";
@@ -43,6 +44,11 @@ export function handleAppRequest(
   const postingMatch = /^\/api\/postings\/([^/]+)$/.exec(path);
   if (postingMatch) {
     void handlePostingById(request, response, postingMatch[1]);
+    return;
+  }
+
+  if (path === "/api/profile/cv-files" || path.startsWith("/api/profile/cv-files/")) {
+    void handleCvFilesRequest(request, response, path);
     return;
   }
 

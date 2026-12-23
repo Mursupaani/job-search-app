@@ -153,6 +153,20 @@ the `deleted_account_*` tables carry no `account_id` or prompt content. See
 runs [ai_gateway.sql](../db/tests/ai_gateway.sql) alongside the earlier SQL
 suites.
 
+## Uploaded files migration
+
+The [ninth migration](../db/migrations/009_uploaded_files.sql) creates
+`uploaded_files` to store private owner-scoped uploads encrypted at rest as
+AES-256-GCM `bytea` envelopes (`ciphertext`, 12-byte `iv`, 16-byte `tag`)
+using an HKDF-SHA256 subkey derived from `AI_KEY_ENCRYPTION_KEY` with AAD bound
+to `(file_id, owner_id, purpose)`. Rows enforce `purpose = 'cv_pdf'`, sanitized
+`original_filename`, `byte_size` between `1` and `20971520` (20 MB) matching
+`octet_length(ciphertext)`, and a 32-byte `sha256` digest, and are retained
+until explicitly deleted by the owner. See
+[ADR 0007](adr/0007-posting-assessments-and-cv-extract.md).
+`bash db/test-postgresql.sh` runs [uploaded_files.sql](../db/tests/uploaded_files.sql)
+alongside the earlier SQL suites.
+
 ## Ownership of linked records
 
 Relationships between account-owned records must stay within one account. For
@@ -202,7 +216,7 @@ when the posting is marked **Applied**.
 | `documents` | A CV or cover letter for a posting | Posting and document type. A document can have several saved versions. |
 | `document_versions` | A saved version of a CV or cover letter | Document, editable content and formatting, generated Typst, saved contact details and links, versioned assets, and save time. |
 | `document_templates` | An account's default layout for one document type | Account, document type, and reusable Typst layout. Keep one current default per type. |
-| `uploaded_files` | A private upload | Owner, file type, and reference to the encrypted file. A photo can be referenced by the profile and several saved CVs. |
+| `uploaded_files` | A private upload | Owner, `purpose` (`cv_pdf`), sanitized `original_filename`, `byte_size` (1..20971520 bytes), `sha256`, and AES-256-GCM encrypted `bytea` envelope (`ciphertext`, `iv`, `tag`). Retained until explicitly deleted by the owner. |
 
 Editing a draft saves a new version. The application keeps pointing to the
 version selected when the user marked the posting **Applied**. The

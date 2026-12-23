@@ -3,11 +3,14 @@ import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import {
   AiCryptoConfigError,
+  decryptBinarySecret,
   decryptSecret,
+  encryptBinarySecret,
   encryptSecret,
   parseEncryptionKey,
   sha256Buffer,
   timingSafeEqualBuffer,
+  uploadedFileAad,
 } from "../src/ai-crypto.ts";
 
 test("parseEncryptionKey handles unset, hex, base64, base64url, and rejects malformed keys", () => {
@@ -75,4 +78,36 @@ test("sha256Buffer and timingSafeEqualBuffer compare digests safely", () => {
   assert.equal(timingSafeEqualBuffer(a, b), true);
   assert.equal(timingSafeEqualBuffer(a, c), false);
   assert.equal(timingSafeEqualBuffer(a, Buffer.alloc(16)), false);
+});
+
+test("encryptBinarySecret/decryptBinarySecret round-trips binary payloads and binds uploadedFileAad", () => {
+  const masterKey = randomBytes(32);
+  const plaintext = Buffer.from("%PDF-1.4\n\x00\xff\xfe binary payload", "latin1");
+  const aad = uploadedFileAad(42, 7, "cv_pdf");
+  const envelope = encryptBinarySecret(plaintext, masterKey, "uploaded-file", aad);
+
+  assert.equal(envelope.ciphertext.length, plaintext.length);
+  assert.equal(envelope.iv.length, 12);
+  assert.equal(envelope.tag.length, 16);
+  assert.equal(envelope.ciphertext.equals(plaintext), false);
+
+  const decrypted = decryptBinarySecret(envelope, masterKey, "uploaded-file", aad);
+  assert.equal(decrypted.equals(plaintext), true);
+
+  // Changing file_id, owner_id, purpose, or master key must fail GCM authentication.
+  assert.throws(() =>
+    decryptBinarySecret(envelope, masterKey, "uploaded-file", uploadedFileAad(43, 7, "cv_pdf")),
+  );
+  assert.throws(() =>
+    decryptBinarySecret(envelope, masterKey, "uploaded-file", uploadedFileAad(42, 8, "cv_pdf")),
+  );
+  assert.throws(() =>
+    decryptBinarySecret(envelope, masterKey, "uploaded-file", uploadedFileAad(42, 7, "other")),
+  );
+  assert.throws(() =>
+    decryptBinarySecret(envelope, masterKey, "ai-staged-payload", aad),
+  );
+  assert.throws(() =>
+    decryptBinarySecret(envelope, randomBytes(32), "uploaded-file", aad),
+  );
 });

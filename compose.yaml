@@ -49,6 +49,39 @@ services:
     networks:
       - internal
 
+  document-sandbox:
+    init: true
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+      target: document-sandbox
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1.0
+    pids_limit: 64
+    environment:
+      DOCUMENT_SANDBOX_HOST: 0.0.0.0
+      DOCUMENT_SANDBOX_PORT: "4100"
+    networks:
+      - internal
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          node -e
+          'fetch("http://127.0.0.1:4100/health", { signal: AbortSignal.timeout(2000) }).then(response => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1));'
+      interval: 2s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+
   app:
     init: true
     build:
@@ -67,12 +100,15 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      document-sandbox:
+        condition: service_healthy
     environment:
       HTTPS_HOST: 0.0.0.0
       PGHOST: postgres
       PGUSER: ${POSTGRES_USER:-job_search}
       PGDATABASE: ${POSTGRES_DB:-job_search}
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env or the environment}
+      DOCUMENT_SANDBOX_URL: http://document-sandbox:4100
       AI_KEY_ENCRYPTION_KEY: ${AI_KEY_ENCRYPTION_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     ports:
