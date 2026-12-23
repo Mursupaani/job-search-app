@@ -93,6 +93,7 @@ test("Typst sandbox renders built-in CV with photo and cover letter with literal
   assert.ok(cvExtracted.text.includes("$250k"));
   assert.ok(cvExtracted.text.includes("#tuotanto"));
   assert.ok(cvExtracted.text.includes("Ålands Teknologia"));
+  assert.ok(!cvExtracted.text.includes('"·"'), "Contact separator should not render literal quotes.");
 
   const letterSource = buildCoverLetterTypstSource({
     language: "en",

@@ -311,7 +311,7 @@ function renderContactLine(
       }
     }
   }
-  return parts.join(' #h(6pt) #text(fill: rgb("#9aa5b1"))["·"] #h(6pt) ');
+  return parts.join(' #h(6pt) #text(fill: rgb("#9aa5b1"))[·] #h(6pt) ');
 }
 
 function cvHeadings(language: DocumentLanguage) {
