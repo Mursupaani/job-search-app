@@ -3,18 +3,32 @@ import { bootstrapGeminiApiKeyFromEnv } from "./ai-crypto.ts";
 import { recoverStaleDispatchingRequests } from "./ai-gateway.ts";
 import { pruneExpiredAiRequests } from "./ai-limits.ts";
 import { handleAdminAiRequest, handleAiRequest } from "./ai-routes.ts";
+import {
+  BackgroundWorker,
+  recoverInterruptedBackgroundJobs,
+  setSharedBackgroundWorker,
+} from "./background-worker.ts";
 import { handleProfileRequest } from "./career-profile.ts";
 import { handleCvFilesRequest } from "./cv-files.ts";
 import { closePool, getPool } from "./db.ts";
 import { refreshEcbRateIfStale } from "./ecb-rates.ts";
-import { handlePostingById, handlePostingsCollection } from "./job-postings.ts";
-import { getSessionStatus, signIn, signOut } from "./local-session.ts";
-import { handleMatchingRequest } from "./matching.ts";
 import { handleHealth, startHttpsServer } from "./http-server.ts";
 import { logServerError } from "./http-response.ts";
+import {
+  handlePostingById,
+  handlePostingMarkApplied,
+  handlePostingPass,
+  handlePostingReassess,
+  handlePostingReopen,
+  handlePostingsCollection,
+  handleReassessStalePostings,
+} from "./job-postings.ts";
+import { handleJobsRequest } from "./jobs-routes.ts";
+import { getSessionStatus, signIn, signOut } from "./local-session.ts";
+import { handleMatchingRequest } from "./matching.ts";
 import { handleWebAppRequest } from "./web-assets.ts";
 
-/** Routes product web shell, session, postings API, profile API, matching API, AI gateway API, and health requests. */
+/** Routes product web shell, session, postings API, jobs API, profile API, matching API, AI gateway API, and health requests. */
 export function handleAppRequest(
   request: IncomingMessage,
   response: ServerResponse,
@@ -40,10 +54,43 @@ export function handleAppRequest(
     void handlePostingsCollection(request, response);
     return;
   }
+  if (path === "/api/postings/reassess-stale") {
+    void handleReassessStalePostings(request, response);
+    return;
+  }
+
+  const postingMarkAppliedMatch = /^\/api\/postings\/([^/]+)\/mark-applied$/.exec(path);
+  if (postingMarkAppliedMatch) {
+    void handlePostingMarkApplied(request, response, postingMarkAppliedMatch[1]);
+    return;
+  }
+
+  const postingPassMatch = /^\/api\/postings\/([^/]+)\/pass$/.exec(path);
+  if (postingPassMatch) {
+    void handlePostingPass(request, response, postingPassMatch[1]);
+    return;
+  }
+
+  const postingReopenMatch = /^\/api\/postings\/([^/]+)\/reopen$/.exec(path);
+  if (postingReopenMatch) {
+    void handlePostingReopen(request, response, postingReopenMatch[1]);
+    return;
+  }
+
+  const postingReassessMatch = /^\/api\/postings\/([^/]+)\/reassess$/.exec(path);
+  if (postingReassessMatch) {
+    void handlePostingReassess(request, response, postingReassessMatch[1]);
+    return;
+  }
 
   const postingMatch = /^\/api\/postings\/([^/]+)$/.exec(path);
   if (postingMatch) {
     void handlePostingById(request, response, postingMatch[1]);
+    return;
+  }
+
+  if (path === "/api/jobs" || path.startsWith("/api/jobs/")) {
+    void handleJobsRequest(request, response, path);
     return;
   }
 
@@ -88,6 +135,11 @@ async function runStartupMaintenance(): Promise<void> {
     logServerError("startup recoverStaleDispatchingRequests", 500, error);
   }
   try {
+    await recoverInterruptedBackgroundJobs(pool);
+  } catch (error) {
+    logServerError("startup recoverInterruptedBackgroundJobs", 500, error);
+  }
+  try {
     await pruneExpiredAiRequests(pool);
   } catch (error) {
     logServerError("startup pruneExpiredAiRequests", 500, error);
@@ -97,7 +149,13 @@ async function runStartupMaintenance(): Promise<void> {
 }
 
 if (import.meta.main) {
-  void runStartupMaintenance();
+  const worker = new BackgroundWorker({ pool: getPool() });
+  setSharedBackgroundWorker(worker);
+
+  void runStartupMaintenance().finally(() => {
+    worker.start();
+  });
+
   const maintenanceTimer = setInterval(() => {
     const pool = getPool();
     void recoverStaleDispatchingRequests(pool, false).catch(() => undefined);
@@ -109,6 +167,8 @@ if (import.meta.main) {
   startHttpsServer(handleAppRequest, {
     onShutdown: async () => {
       clearInterval(maintenanceTimer);
+      setSharedBackgroundWorker(null);
+      await worker.stop();
       await closePool();
     },
   });

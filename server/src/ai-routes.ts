@@ -25,6 +25,7 @@ import {
   type CurrencyCode,
 } from "./ai-limits.ts";
 import type { SpanResolution } from "./ai-redaction.ts";
+import { wakeSharedBackgroundWorker } from "./background-worker.ts";
 import { getPool, type QueryExecutor } from "./db.ts";
 import { getLatestExchangeRate, refreshEcbRateIfStale } from "./ecb-rates.ts";
 import { createGeminiClient, MODEL_ID_PATTERN } from "./gemini-client.ts";
@@ -194,11 +195,13 @@ export async function handleAiRequest(
             assessment_model: string | null;
             drafting_model: string | null;
             preview_before_send: boolean;
+            auto_reassess_on_profile_change: boolean;
             monthly_token_limit: string | null;
             monthly_spending_cap_amount: string | null;
             monthly_spending_cap_currency: CurrencyCode | null;
           }>(
             `SELECT assessment_model, drafting_model, preview_before_send,
+                    auto_reassess_on_profile_change,
                     monthly_token_limit::text, monthly_spending_cap_amount::text,
                     monthly_spending_cap_currency
              FROM account_ai_settings WHERE account_id = $1`,
@@ -218,6 +221,7 @@ export async function handleAiRequest(
                 assessmentModel: row?.assessment_model ?? null,
                 draftingModel: row?.drafting_model ?? null,
                 previewBeforeSend: Boolean(row?.preview_before_send),
+                autoReassessOnProfileChange: Boolean(row?.auto_reassess_on_profile_change),
                 monthlyTokenLimit: row?.monthly_token_limit ?? null,
                 monthlySpendingCapAmount: row?.monthly_spending_cap_amount ?? null,
                 monthlySpendingCapCurrency: row?.monthly_spending_cap_currency ?? null,
@@ -257,6 +261,13 @@ export async function handleAiRequest(
           if (typeof body.previewBeforeSend !== "boolean") {
             return { status: 400, body: { error: "previewBeforeSend must be a boolean." } };
           }
+          if (
+            body.autoReassessOnProfileChange !== undefined &&
+            typeof body.autoReassessOnProfileChange !== "boolean"
+          ) {
+            return { status: 400, body: { error: "autoReassessOnProfileChange must be a boolean." } };
+          }
+          const autoReassessOnProfileChange = body.autoReassessOnProfileChange === true;
 
           let tokenLimit: string | null = null;
           if (body.monthlyTokenLimit !== null && body.monthlyTokenLimit !== undefined && body.monthlyTokenLimit !== "") {
@@ -297,14 +308,16 @@ export async function handleAiRequest(
           await db.query(
             `INSERT INTO account_ai_settings (
                account_id, assessment_model, drafting_model, preview_before_send,
+               auto_reassess_on_profile_change,
                monthly_token_limit, monthly_spending_cap_amount, monthly_spending_cap_currency,
                updated_at
              )
-             VALUES ($1, $2, $3, $4, $5::bigint, $6::numeric, $7, CURRENT_TIMESTAMP)
+             VALUES ($1, $2, $3, $4, $5, $6::bigint, $7::numeric, $8, CURRENT_TIMESTAMP)
              ON CONFLICT (account_id) DO UPDATE
              SET assessment_model = EXCLUDED.assessment_model,
                  drafting_model = EXCLUDED.drafting_model,
                  preview_before_send = EXCLUDED.preview_before_send,
+                 auto_reassess_on_profile_change = EXCLUDED.auto_reassess_on_profile_change,
                  monthly_token_limit = EXCLUDED.monthly_token_limit,
                  monthly_spending_cap_amount = EXCLUDED.monthly_spending_cap_amount,
                  monthly_spending_cap_currency = EXCLUDED.monthly_spending_cap_currency,
@@ -314,6 +327,7 @@ export async function handleAiRequest(
               assessmentModel,
               draftingModel,
               body.previewBeforeSend,
+              autoReassessOnProfileChange,
               tokenLimit,
               cap.amount,
               cap.currency,
@@ -324,6 +338,7 @@ export async function handleAiRequest(
             accountId: account.accountId,
             queueStatuses: ["queued_budget", "queued_pricing", "queued_fx"],
           });
+          wakeSharedBackgroundWorker();
           const usage = await getAccountMonthlyUsage(db, account.accountId);
           return {
             status: 200,
@@ -332,6 +347,7 @@ export async function handleAiRequest(
                 assessmentModel,
                 draftingModel,
                 previewBeforeSend: body.previewBeforeSend,
+                autoReassessOnProfileChange,
                 monthlyTokenLimit: tokenLimit,
                 monthlySpendingCapAmount: cap.amount,
                 monthlySpendingCapCurrency: cap.currency,
@@ -616,6 +632,7 @@ export async function handleAdminAiRequest(
             [envelope.ciphertext, envelope.iv, envelope.tag],
           );
           await recheckQueuedRequests(db, { queueStatuses: ["queued_pricing"] });
+          wakeSharedBackgroundWorker();
           return { status: 200, body: { appStatus: await getAppAiStatus(db) } };
         }
 
@@ -657,6 +674,7 @@ export async function handleAdminAiRequest(
         await recheckQueuedRequests(db, {
           queueStatuses: ["queued_budget", "queued_pricing", "queued_fx"],
         });
+        wakeSharedBackgroundWorker();
         return { status: 200, body: { appStatus: await getAppAiStatus(db) } };
       }
 
@@ -730,6 +748,7 @@ export async function handleAdminAiRequest(
             [modelId, displayName, supportsAssessment, supportsDrafting, inputRate, cachedRate, outputRate],
           );
           await recheckQueuedRequests(db, { queueStatuses: ["queued_pricing"] });
+          wakeSharedBackgroundWorker();
           return { status: 200, body: { models: await listModelPrices(db) } };
         }
 
@@ -749,6 +768,7 @@ export async function handleAdminAiRequest(
         const refreshed = await refreshEcbRateIfStale(getPool(), { force: true });
         if (refreshed.rate) {
           await recheckQueuedRequests(getPool(), { queueStatuses: ["queued_fx"] });
+          wakeSharedBackgroundWorker();
         }
         return { status: 200, body: refreshed };
       }

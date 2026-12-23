@@ -2,19 +2,24 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createPosting, getPosting, listPostings, signIn, updatePosting } from "../src/api.ts";
 import {
+  computePostingViewCounts,
   countPostingStats,
   filterPostings,
+  filterPostingsByView,
+  formatOutcomeLabel,
   formatPostingHeading,
   formatPostingListSnippet,
   formatPostingPreview,
   formatPostingSnippet,
   formatRelativePostingDate,
+  formatScoreSummary,
   formatSourceHostname,
   isSavedPosting,
   maxPostingMetadataLength,
   parseSafeSourceUrl,
   validatePostingDraft,
   validatePostingMetadata,
+  type SavedPosting,
 } from "../src/postings.ts";
 
 test("parseSafeSourceUrl accepts http/https URLs and rejects unsafe schemes, control chars, or oversized URLs", () => {
@@ -581,4 +586,52 @@ test("postings UI helpers format headings, snippets, hostnames, relative dates, 
   assert.deepEqual(filterPostings(sample, "northwind").map((p) => p.id), [1]);
   assert.deepEqual(filterPostings(sample, "api architect").map((p) => p.id), [2]);
   assert.deepEqual(filterPostings(sample, "rust"), []);
+});
+
+test("computePostingViewCounts, filterPostingsByView, and formatScoreSummary handle all outcomes and ranges", () => {
+  const baseAssessment = {
+    skills: { min: 0.8, max: 0.8, value: 0.8, status: "pass" },
+    interests: { min: 0.6, max: 0.9, value: null, status: "uncertain" },
+    practicalFit: { min: null, max: null, value: null, status: "not_applicable" },
+    scoreBreakdown: {},
+    reviewSummary: null,
+    isStale: false,
+    assessedAt: "2026-12-23T10:00:00.000Z",
+    recalculatedAt: "2026-12-23T10:00:00.000Z",
+  };
+  const items: SavedPosting[] = [
+    { id: 1, originalText: "a", sourceUrl: null, companyName: null, positionTitle: null, createdAt: "2026-12-23T10:00:00.000Z", assessment: { ...baseAssessment, outcome: "match", isStale: true } },
+    { id: 2, originalText: "b", sourceUrl: null, companyName: null, positionTitle: null, createdAt: "2026-12-23T10:00:00.000Z", assessment: { ...baseAssessment, outcome: "needs_review" } },
+    { id: 3, originalText: "c", sourceUrl: null, companyName: null, positionTitle: null, createdAt: "2026-12-23T10:00:00.000Z", assessment: { ...baseAssessment, outcome: "incomplete" } },
+    { id: 4, originalText: "d", sourceUrl: null, companyName: null, positionTitle: null, createdAt: "2026-12-23T10:00:00.000Z", appliedAt: "2026-12-23T11:00:00.000Z", assessment: { ...baseAssessment, outcome: "below_minimums", isStale: true } },
+  ];
+
+  const counts = computePostingViewCounts(items);
+  assert.deepEqual(counts, {
+    all: 4,
+    matches: 1,
+    needsReview: 1,
+    incomplete: 1,
+    belowMinimums: 1,
+    staleCount: 1, // id 4 is applied, so frozen and excluded from staleCount
+  });
+  assert.deepEqual(filterPostingsByView(items, "matches").map((p) => p.id), [1]);
+  assert.deepEqual(filterPostingsByView(items, "needs_review").map((p) => p.id), [2]);
+  assert.deepEqual(filterPostingsByView(items, "incomplete").map((p) => p.id), [3]);
+  assert.deepEqual(filterPostingsByView(items, "below_minimums").map((p) => p.id), [4]);
+
+  assert.equal(formatScoreSummary(baseAssessment.skills), "80%");
+  assert.equal(formatScoreSummary(baseAssessment.interests), "60–90%");
+  assert.equal(formatScoreSummary(baseAssessment.practicalFit), "N/A");
+  assert.equal(formatOutcomeLabel("needs_review"), "Needs review");
+
+  const withPassed: SavedPosting[] = [
+    ...items,
+    { id: 5, originalText: "e", sourceUrl: null, companyName: null, positionTitle: null, createdAt: "2026-12-23T10:00:00.000Z", passedAt: "2026-12-23T12:00:00.000Z", assessment: { ...baseAssessment, outcome: "match", isStale: true } },
+  ];
+  assert.equal(computePostingViewCounts(withPassed).all, 5);
+  assert.equal(computePostingViewCounts(withPassed).matches, 1);
+  assert.equal(computePostingViewCounts(withPassed).staleCount, 1);
+  assert.deepEqual(filterPostingsByView(withPassed, "matches").map((p) => p.id), [1]);
+  assert.deepEqual(filterPostingsByView(withPassed, "all").map((p) => p.id), [1, 2, 3, 4, 5]);
 });

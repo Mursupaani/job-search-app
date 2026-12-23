@@ -507,6 +507,11 @@ export function ProfileSkillsSection({
                               <Badge variant="neutral">{skillCategoryLabels[skill.category]}</Badge>
                               <Badge variant="neutral">{profileSourceLabels[skill.source]}</Badge>
                             </div>
+                            {!skill.confirmed && skill.extractionNote && (
+                              <p className="rounded-md border border-warning-border bg-warning-soft px-2 py-1 text-xs text-warning-ink">
+                                <strong>Extraction note:</strong> {skill.extractionNote}
+                              </p>
+                            )}
                           </div>
 
                           <div className="flex shrink-0 items-center gap-1">

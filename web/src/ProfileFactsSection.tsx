@@ -602,6 +602,12 @@ export function ProfileFactsSection({
                             {fact.summary}
                           </p>
 
+                          {!fact.confirmed && fact.extractionNote && (
+                            <p className="rounded-md border border-warning-border bg-warning-soft px-2.5 py-1.5 text-xs text-warning-ink">
+                              <strong>Extraction note:</strong> {fact.extractionNote}
+                            </p>
+                          )}
+
                           {fact.organizationDescription && (
                             <p className="text-xs text-ink-secondary">
                               <span className="font-medium text-ink-primary">AI-safe context:</span>{" "}

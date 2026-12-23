@@ -24,6 +24,7 @@ export interface AccountAiSettingsData {
   assessmentModel: string | null;
   draftingModel: string | null;
   previewBeforeSend: boolean;
+  autoReassessOnProfileChange?: boolean;
   monthlyTokenLimit: string | null;
   monthlySpendingCapAmount: string | null;
   monthlySpendingCapCurrency: CurrencyCode | null;

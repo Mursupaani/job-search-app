@@ -1,5 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { wakeSharedBackgroundWorker } from "./background-worker.ts";
 import { type QueryExecutor, withTransaction } from "./db.ts";
+import { serializeJobRow, type JobRow } from "./jobs-routes.ts";
+import { handleProfileOrPreferenceEvidenceChange } from "./posting-assessments.ts";
 import {
   isJsonContentType,
   maxPgInt,
@@ -119,6 +122,7 @@ interface SkillRow {
   source: "manual" | "cv_extract" | "interview";
   confirmed: boolean;
   confirmed_at: Date | null;
+  extraction_note?: string | null;
   created_at: Date;
   updated_at: Date;
   fact_ids?: number[];
@@ -133,6 +137,7 @@ interface ProfileSkill {
   source: "manual" | "cv_extract" | "interview";
   confirmed: boolean;
   confirmedAt: string | null;
+  extractionNote: string | null;
   factIds: number[];
   createdAt: string;
   updatedAt: string;
@@ -188,6 +193,7 @@ interface CareerFactRow {
   source: "manual" | "cv_extract" | "interview";
   confirmed: boolean;
   confirmed_at: Date | null;
+  extraction_note?: string | null;
   created_at: Date;
   updated_at: Date;
   skill_ids?: number[];
@@ -211,6 +217,7 @@ interface CareerFact {
   source: "manual" | "cv_extract" | "interview";
   confirmed: boolean;
   confirmedAt: string | null;
+  extractionNote: string | null;
   skillIds: number[];
   createdAt: string;
   updatedAt: string;
@@ -379,6 +386,7 @@ function formatFact(row: CareerFactRow, skillIds?: number[]): CareerFact {
     source: row.source,
     confirmed: row.confirmed,
     confirmedAt: row.confirmed_at ? row.confirmed_at.toISOString() : null,
+    extractionNote: row.extraction_note ?? null,
     skillIds: skillIds ?? row.skill_ids ?? [],
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
@@ -470,6 +478,7 @@ function formatSkill(row: SkillRow, factIds?: number[]): ProfileSkill {
     source: row.source,
     confirmed: row.confirmed,
     confirmedAt: row.confirmed_at ? row.confirmed_at.toISOString() : null,
+    extractionNote: row.extraction_note ?? null,
     factIds: factIds ?? row.fact_ids ?? [],
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
@@ -816,7 +825,7 @@ async function selectSkills(
 ): Promise<ProfileSkill[]> {
   const result = await client.query<SkillRow>(
     `SELECT s.id, s.name, s.category, s.proficiency, s.notes, s.source, s.confirmed, s.confirmed_at,
-            s.created_at, s.updated_at,
+            s.extraction_note, s.created_at, s.updated_at,
             COALESCE(
               ARRAY_AGG(cfs.fact_id ORDER BY cfs.fact_id ASC) FILTER (WHERE cfs.fact_id IS NOT NULL),
               '{}'::integer[]
@@ -842,7 +851,7 @@ async function selectFacts(
     `SELECT cf.id, cf.category, cf.title, cf.organization, cf.organization_description,
             cf.summary, cf.outcomes, cf.context, cf.start_month, cf.end_month,
             cf.duration, cf.recency, cf.proficiency, cf.proficiency_level,
-            cf.source, cf.confirmed, cf.confirmed_at, cf.created_at, cf.updated_at,
+            cf.source, cf.confirmed, cf.confirmed_at, cf.extraction_note, cf.created_at, cf.updated_at,
             COALESCE(
               ARRAY_AGG(cfs.skill_id ORDER BY cfs.skill_id ASC) FILTER (WHERE cfs.skill_id IS NOT NULL),
               '{}'::integer[]
@@ -1043,25 +1052,39 @@ async function deleteOwnedResource(
     const resourceId = parsePositiveIntId(rawId);
     const session = await runWithSession(request, async (client, accountId) => {
       if (resourceId === null) {
-        return false;
+        return { deleted: false, wake: false };
       }
-      const sql = options.table === "profile_links"
-        ? `DELETE FROM profile_links WHERE id = $1 AND account_id = $2`
-        : options.table === "skills"
-          ? `DELETE FROM skills WHERE id = $1 AND account_id = $2`
-          : `DELETE FROM career_facts WHERE id = $1 AND account_id = $2`;
-      const deleted = await client.query(sql, [resourceId, accountId]);
-      return (deleted.rowCount ?? 0) > 0;
+      if (options.table === "profile_links") {
+        const deleted = await client.query(
+          `DELETE FROM profile_links WHERE id = $1 AND account_id = $2`,
+          [resourceId, accountId],
+        );
+        return { deleted: (deleted.rowCount ?? 0) > 0, wake: false };
+      }
+      const sql = options.table === "skills"
+        ? `DELETE FROM skills WHERE id = $1 AND account_id = $2 RETURNING confirmed`
+        : `DELETE FROM career_facts WHERE id = $1 AND account_id = $2 RETURNING confirmed`;
+      const deleted = await client.query<{ confirmed: boolean }>(sql, [resourceId, accountId]);
+      if ((deleted.rowCount ?? 0) === 0) {
+        return { deleted: false, wake: false };
+      }
+      let wake = false;
+      if (deleted.rows[0]?.confirmed) {
+        const ev = await handleProfileOrPreferenceEvidenceChange(client, accountId);
+        wake = ev.queuedJobIds.length > 0;
+      }
+      return { deleted: true, wake };
     });
 
     if (!session.authenticated) {
       sendJson(response, 401, { error: "Sign in first" });
       return;
     }
-    if (!session.result) {
+    if (!session.result.deleted) {
       sendJson(response, 404, { error: options.notFoundMessage });
       return;
     }
+    if (session.result.wake) wakeSharedBackgroundWorker();
     send204(response);
   } catch (error) {
     handleProfileError(response, options.route, error, options.errorMessage);
@@ -1358,7 +1381,7 @@ async function updateSkillById(
                  notes = $6,
                  updated_at = CURRENT_TIMESTAMP
              WHERE id = $1 AND account_id = $2
-             RETURNING id, name, category, proficiency, notes, source, confirmed, confirmed_at, created_at, updated_at`,
+             RETURNING id, name, category, proficiency, notes, source, confirmed, confirmed_at, extraction_note, created_at, updated_at`,
             [
               skillId,
               accountId,
@@ -1388,7 +1411,12 @@ async function updateSkillById(
           input.value.factIds,
           true,
         );
-        return formatSkill(updatedRow, sortedFactIds);
+        let wake = false;
+        if (updatedRow.confirmed) {
+          const ev = await handleProfileOrPreferenceEvidenceChange(client, accountId);
+          wake = ev.queuedJobIds.length > 0;
+        }
+        return { skill: formatSkill(updatedRow, sortedFactIds), wake };
       }),
     );
 
@@ -1400,7 +1428,8 @@ async function updateSkillById(
       sendJson(response, 404, { error: "Skill not found" });
       return;
     }
-    sendJson(response, 200, session.result);
+    if (session.result.wake) wakeSharedBackgroundWorker();
+    sendJson(response, 200, session.result.skill);
   } catch (error) {
     handleProfileError(response, "PUT /api/profile/skills/:id", error, "Could not update skill");
   }
@@ -1432,7 +1461,7 @@ async function confirmSkillById(
              confirmed_at = CASE WHEN $3 THEN COALESCE(confirmed_at, CURRENT_TIMESTAMP) ELSE NULL END,
              updated_at = CURRENT_TIMESTAMP
          WHERE id = $1 AND account_id = $2
-         RETURNING id, name, category, proficiency, notes, source, confirmed, confirmed_at, created_at, updated_at`,
+         RETURNING id, name, category, proficiency, notes, source, confirmed, confirmed_at, extraction_note, created_at, updated_at`,
         [skillId, accountId, confirmed.value],
       );
       if (!updated.rows[0]) {
@@ -1442,7 +1471,11 @@ async function confirmSkillById(
         `SELECT fact_id FROM career_fact_skills WHERE skill_id = $1 AND account_id = $2 ORDER BY fact_id ASC`,
         [skillId, accountId],
       );
-      return formatSkill(updated.rows[0], factIdsResult.rows.map((row) => row.fact_id));
+      const ev = await handleProfileOrPreferenceEvidenceChange(client, accountId);
+      return {
+        skill: formatSkill(updated.rows[0], factIdsResult.rows.map((row) => row.fact_id)),
+        wake: ev.queuedJobIds.length > 0,
+      };
     });
 
     if (!session.authenticated) {
@@ -1453,7 +1486,8 @@ async function confirmSkillById(
       sendJson(response, 404, { error: "Skill not found" });
       return;
     }
-    sendJson(response, 200, session.result);
+    if (session.result.wake) wakeSharedBackgroundWorker();
+    sendJson(response, 200, session.result.skill);
   } catch (error) {
     handleProfileError(response, "POST /api/profile/skills/:id/confirm", error, "Could not update skill confirmation");
   }
@@ -1603,7 +1637,7 @@ async function updateFactById(
            RETURNING id, category, title, organization, organization_description,
                      summary, outcomes, context, start_month, end_month,
                      duration, recency, proficiency, proficiency_level,
-                     source, confirmed, confirmed_at, created_at, updated_at`,
+                     source, confirmed, confirmed_at, extraction_note, created_at, updated_at`,
           [
             factId,
             accountId,
@@ -1635,7 +1669,12 @@ async function updateFactById(
           v.skillIds,
           true,
         );
-        return formatFact(updatedRow, sortedSkillIds);
+        let wake = false;
+        if (updatedRow.confirmed) {
+          const ev = await handleProfileOrPreferenceEvidenceChange(client, accountId);
+          wake = ev.queuedJobIds.length > 0;
+        }
+        return { fact: formatFact(updatedRow, sortedSkillIds), wake };
       }),
     );
 
@@ -1647,7 +1686,8 @@ async function updateFactById(
       sendJson(response, 404, { error: "Career fact not found" });
       return;
     }
-    sendJson(response, 200, session.result);
+    if (session.result.wake) wakeSharedBackgroundWorker();
+    sendJson(response, 200, session.result.fact);
   } catch (error) {
     handleProfileError(response, "PUT /api/profile/facts/:id", error, "Could not update career fact");
   }
@@ -1682,7 +1722,7 @@ async function confirmFactById(
          RETURNING id, category, title, organization, organization_description,
                    summary, outcomes, context, start_month, end_month,
                    duration, recency, proficiency, proficiency_level,
-                   source, confirmed, confirmed_at, created_at, updated_at`,
+                   source, confirmed, confirmed_at, extraction_note, created_at, updated_at`,
         [factId, accountId, confirmed.value],
       );
       if (!updated.rows[0]) {
@@ -1692,7 +1732,11 @@ async function confirmFactById(
         `SELECT skill_id FROM career_fact_skills WHERE fact_id = $1 AND account_id = $2 ORDER BY skill_id ASC`,
         [factId, accountId],
       );
-      return formatFact(updated.rows[0], skillIdsResult.rows.map((row) => row.skill_id));
+      const ev = await handleProfileOrPreferenceEvidenceChange(client, accountId);
+      return {
+        fact: formatFact(updated.rows[0], skillIdsResult.rows.map((row) => row.skill_id)),
+        wake: ev.queuedJobIds.length > 0,
+      };
     });
 
     if (!session.authenticated) {
@@ -1703,9 +1747,74 @@ async function confirmFactById(
       sendJson(response, 404, { error: "Career fact not found" });
       return;
     }
-    sendJson(response, 200, session.result);
+    if (session.result.wake) wakeSharedBackgroundWorker();
+    sendJson(response, 200, session.result.fact);
   } catch (error) {
     handleProfileError(response, "POST /api/profile/facts/:id/confirm", error, "Could not update fact confirmation");
+  }
+}
+
+async function startCvExtract(
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
+  try {
+    const body = await authenticateMutationBody(request, response);
+    if (!body) return;
+
+    const rawText = typeof body.text === "string" ? body.text : "";
+    const trimmed = rawText.trim();
+    if (trimmed.length === 0 || trimmed.length > 200_000 || rawText.includes("\u0000")) {
+      sendJson(response, 400, { error: "Provide non-empty CV text (max 200,000 characters)." });
+      return;
+    }
+
+    let uploadedFileId: number | null = null;
+    if (body.uploadedFileId !== undefined && body.uploadedFileId !== null) {
+      if (typeof body.uploadedFileId !== "number" || !Number.isSafeInteger(body.uploadedFileId) || body.uploadedFileId <= 0) {
+        sendJson(response, 400, { error: "Invalid uploadedFileId." });
+        return;
+      }
+      uploadedFileId = body.uploadedFileId;
+    }
+
+    const session = await runWithSession(request, async (client, accountId) => {
+      if (uploadedFileId !== null) {
+        const fileCheck = await client.query(
+          "SELECT 1 FROM uploaded_files WHERE id = $1 AND owner_id = $2",
+          [uploadedFileId, accountId],
+        );
+        if (fileCheck.rowCount === 0) {
+          return { kind: "not_found" as const };
+        }
+      }
+      const inserted = await client.query<JobRow>(
+        `INSERT INTO background_jobs (
+           owner_id, job_type, uploaded_file_id, status, input_payload
+         )
+         VALUES ($1, 'cv_extract', $2, 'queued', $3::jsonb)
+         RETURNING id, owner_id, job_type, posting_id, uploaded_file_id, status,
+                   ai_request_attempt_id, result_summary, error_message, run_after,
+                   attempts, created_at, updated_at, completed_at`,
+        [accountId, uploadedFileId, JSON.stringify({ text: trimmed })],
+      );
+      return { kind: "created" as const, job: serializeJobRow(inserted.rows[0]) };
+    });
+
+    if (!session.authenticated) {
+      sendJson(response, 401, { error: "Sign in first" });
+      return;
+    }
+    if (session.result.kind === "not_found") {
+      sendJson(response, 404, { error: "Uploaded CV file not found." });
+      return;
+    }
+    wakeSharedBackgroundWorker();
+    sendJson(response, 201, { job: session.result.job }, {
+      Location: `/api/jobs/${session.result.job.id}`,
+    });
+  } catch (error) {
+    handleProfileError(response, "POST /api/profile/cv-extract", error, "Could not queue CV extraction");
   }
 }
 
@@ -1715,6 +1824,15 @@ export async function handleProfileRequest(
   response: ServerResponse,
   path: string,
 ): Promise<void> {
+  if (path === "/api/profile/cv-extract") {
+    if (request.method === "POST") {
+      await startCvExtract(request, response);
+      return;
+    }
+    sendJson(response, 405, { error: "Use POST" }, { Allow: "POST" });
+    return;
+  }
+
   if (path === "/api/profile") {
     if (request.method === "GET") {
       await getProfileBundle(request, response);

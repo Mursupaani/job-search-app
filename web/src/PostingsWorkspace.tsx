@@ -13,7 +13,8 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { createPosting, getPosting, listPostings, updatePosting } from "./api.ts";
+import { createPosting, getPosting, listPostings, reassessStalePostings, updatePosting } from "./api.ts";
+import { PostingAssessmentPanel } from "./PostingAssessmentPanel.tsx";
 import { AlertBanner } from "./components/ui/AlertBanner.tsx";
 import { Badge } from "./components/ui/Badge.tsx";
 import { Button } from "./components/ui/Button.tsx";
@@ -21,12 +22,16 @@ import { Drawer } from "./components/ui/Drawer.tsx";
 import { EmptyState } from "./components/ui/EmptyState.tsx";
 import { Field, inputClassName } from "./components/ui/Field.tsx";
 import {
+  computePostingViewCounts,
   countPostingStats,
   filterPostings,
+  filterPostingsByView,
+  formatOutcomeLabel,
   formatPostingHeading,
   formatPostingListSnippet,
   formatPostingTimestamp,
   formatRelativePostingDate,
+  formatScoreSummary,
   formatSourceHostname,
   maxPostingMetadataLength,
   parseSafeSourceUrl,
@@ -34,6 +39,7 @@ import {
   validatePostingMetadata,
   type PostingFieldErrors,
   type PostingMetadataFieldErrors,
+  type PostingViewFilter,
   type SavedPosting,
 } from "./postings.ts";
 
@@ -56,6 +62,8 @@ export function PostingsWorkspace({
   const [saveErrorMessage, setSaveErrorMessage] = useState("");
 
   const [postings, setPostings] = useState<SavedPosting[]>([]);
+  const [viewFilter, setViewFilter] = useState<PostingViewFilter>("all");
+  const [reassessingStale, setReassessingStale] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState("");
@@ -143,11 +151,49 @@ export function PostingsWorkspace({
     };
   }, [fetchPostingsList]);
 
+  const viewCounts = useMemo(() => computePostingViewCounts(postings), [postings]);
   const visiblePostings = useMemo(
-    () => filterPostings(postings, searchQuery),
-    [postings, searchQuery],
+    () => filterPostings(filterPostingsByView(postings, viewFilter), searchQuery),
+    [postings, viewFilter, searchQuery],
   );
   const draftStats = useMemo(() => countPostingStats(originalText), [originalText]);
+
+  function handlePostingUpdated(updated: SavedPosting) {
+    setReopenedPosting(updated);
+    setPostings((current) =>
+      current.map((item) => (item.id === updated.id ? updated : item)),
+    );
+  }
+
+  async function handleReloadPosting(postingId: number) {
+    const res = await getPosting(postingId);
+    if (res.status === "unauthenticated") {
+      onSessionExpired();
+      return;
+    }
+    if (res.status === "ok") {
+      handlePostingUpdated(res.posting);
+    }
+  }
+
+  async function handleReassessStale() {
+    setReassessingStale(true);
+    try {
+      const res = await reassessStalePostings();
+      if (res.status === "unauthenticated") {
+        onSessionExpired();
+        return;
+      }
+      if (res.status === "ok") {
+        setNotice(`Queued reassessment for ${res.count} stale posting${res.count === 1 ? "" : "s"}.`);
+        void fetchPostingsList(() => false);
+      } else {
+        setListError(res.message);
+      }
+    } finally {
+      setReassessingStale(false);
+    }
+  }
 
   function openAddDrawer() {
     setFieldErrors({});
@@ -466,6 +512,51 @@ export function PostingsWorkspace({
 
       {!listLoading && listError === "" && postings.length > 0 && (
         <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Posting views">
+              {(
+                [
+                  { id: "matches", label: "Matches", count: viewCounts.matches },
+                  { id: "needs_review", label: "Needs review", count: viewCounts.needsReview },
+                  { id: "incomplete", label: "Incomplete", count: viewCounts.incomplete },
+                  { id: "below_minimums", label: "Below minimums", count: viewCounts.belowMinimums },
+                  { id: "all", label: "All", count: viewCounts.all },
+                ] as const
+              ).map((tab) => {
+                const active = viewFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setViewFilter(tab.id)}
+                    className={[
+                      "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
+                      active
+                        ? "border-accent-border bg-accent-soft text-accent-ink"
+                        : "border-border-subtle bg-surface-card text-ink-secondary hover:border-border-strong",
+                    ].join(" ")}
+                  >
+                    <span>{tab.label}</span>
+                    <span className="tabular-nums text-[11px] opacity-80">{tab.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {viewCounts.staleCount > 0 && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={reassessingStale}
+                onClick={() => void handleReassessStale()}
+              >
+                {reassessingStale ? "Queuing…" : `Reassess stale (${viewCounts.staleCount})`}
+              </Button>
+            )}
+          </div>
+
           <div className="relative max-w-md">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted"
@@ -549,6 +640,34 @@ export function PostingsWorkspace({
                             <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-ink-secondary">
                               {snippet}
                             </p>
+                          )}
+
+                          {(posting.assessment || posting.appliedAt || posting.passedAt) && (
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                              {posting.assessment && (
+                                <Badge
+                                  variant={
+                                    posting.assessment.outcome === "match"
+                                      ? "positive"
+                                      : posting.assessment.outcome === "below_minimums"
+                                        ? "danger"
+                                        : "warning"
+                                  }
+                                >
+                                  {formatOutcomeLabel(posting.assessment.outcome)}
+                                </Badge>
+                              )}
+                              {posting.assessment && (
+                                <span className="tabular-nums text-[10px] text-ink-secondary">
+                                  S {formatScoreSummary(posting.assessment.skills)} · I {formatScoreSummary(posting.assessment.interests)} · P {formatScoreSummary(posting.assessment.practicalFit)}
+                                </span>
+                              )}
+                              {posting.assessment?.isStale && !posting.appliedAt && !posting.passedAt && (
+                                <Badge variant="warning">Stale</Badge>
+                              )}
+                              {posting.appliedAt && <Badge variant="positive">Applied</Badge>}
+                              {posting.passedAt && <Badge variant="neutral">Passed</Badge>}
+                            </div>
                           )}
 
                           <div className="mt-2 flex items-center justify-between gap-2">
@@ -801,6 +920,13 @@ export function PostingsWorkspace({
                       </form>
                     )}
                   </header>
+
+                  <PostingAssessmentPanel
+                    posting={reopenedPosting}
+                    onPostingUpdated={handlePostingUpdated}
+                    onReloadPosting={(id) => void handleReloadPosting(id)}
+                    onSessionExpired={onSessionExpired}
+                  />
 
                   <div className="p-5">
                     <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-primary">

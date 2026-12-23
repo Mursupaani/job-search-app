@@ -339,3 +339,54 @@ test("buildCanonicalRedactedPayload binds responseMimeType/responseJsonSchema wi
   assert.notDeepEqual(protoStr.payloadHash, protoNum.payloadHash);
   assert.notDeepEqual(protoStr.payloadHash, withoutProto.payloadHash);
 });
+
+test("redactFreeText skips generic and skill words inside project titles while flagging distinctive tokens", () => {
+  const profile = {
+    ...sampleProfile,
+    skills: [
+      { name: "TypeScript", category: "technical", proficiency: "Proficient", confirmed: true },
+      { name: "Cataloging", category: "professional", proficiency: "Intermediate", confirmed: true },
+    ],
+    facts: [
+      {
+        category: "project",
+        title: "Full-stack agent-based inventory tracker",
+        organization: null,
+        organizationDescription: null,
+        summary: "Personal project.",
+        outcomes: null,
+        context: null,
+        duration: null,
+        recency: null,
+        proficiency: null,
+        confirmed: true,
+      },
+      {
+        category: "project",
+        title: "Kestrel Cataloging",
+        organization: "Northwind Example Oy",
+        organizationDescription: null,
+        summary: "Internal catalog.",
+        outcomes: null,
+        context: null,
+        duration: null,
+        recency: null,
+        proficiency: null,
+        confirmed: true,
+      },
+    ],
+  };
+  const known = buildKnownRedactionEntities(profile);
+  const text =
+    'Role label: "Full-stack product engineering". Experience in agent-based development and building across the stack with tracker tools. Mentions Kestrel and Aino.';
+  const result = redactFreeText(text, known);
+  const flaggedTexts = result.uncertainSpans.map((s) => s.text.toLowerCase());
+
+  assert.equal(flaggedTexts.includes("full"), false);
+  assert.equal(flaggedTexts.includes("stack"), false);
+  assert.equal(flaggedTexts.includes("based"), false);
+  assert.equal(flaggedTexts.includes("tracker"), false);
+  assert.equal(flaggedTexts.includes("cataloging"), false);
+  assert.equal(flaggedTexts.includes("kestrel"), true);
+  assert.equal(flaggedTexts.includes("aino"), true);
+});

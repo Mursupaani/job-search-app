@@ -107,6 +107,30 @@ const GENERIC_STOP_TOKENS = new Set([
   "technology", "digital", "global", "nordic", "finland", "helsinki", "example",
   "senior", "junior", "lead", "engineer", "developer", "manager", "designer",
   "street", "avenue", "road", "katu", "tie", "polku", "kuja",
+  "full", "stack", "based", "product", "engineering", "backend", "frontend",
+  "platform", "service", "tracker", "portal", "dashboard", "inventory",
+  "client", "server", "engine", "data", "cloud", "mobile", "open", "source",
+  "personal", "community", "project", "system", "site", "page", "builder",
+  "editor", "viewer", "search", "chat", "agent", "model", "test", "demo",
+  "prototype", "internal", "modern", "smart", "auto", "real", "time", "live",
+  "work", "task", "plan", "note", "notes", "file", "files", "code", "user",
+  "users", "auth", "home", "core", "base", "main", "tool", "tools", "helper",
+  "library", "studio", "works", "seed", "react", "node", "java", "python",
+  "rust", "typescript", "javascript", "postgres", "postgresql", "docker",
+  "linux", "github", "gitlab", "next", "plus", "mini", "micro", "multi",
+  "cross", "fast", "sync", "link", "view", "form", "list", "grid", "chart",
+  "graph", "store", "shop", "mail", "feed", "blog", "wiki", "docs", "info",
+  "media", "game", "book", "learn", "study", "course", "career", "resume",
+  "profile", "match", "score", "check", "scan", "build", "host", "network",
+  "security", "design", "analytics", "automation", "assistant", "workflow",
+  "pipeline", "monitoring", "testing", "deployment", "integration",
+  "management", "consulting", "research", "finance", "health", "education",
+  "logistics", "retail", "energy", "gaming", "travel", "sports", "food",
+  "green", "blue", "north", "south", "east", "west", "first", "second",
+  "third", "world", "local", "remote", "hybrid", "office", "daily", "weekly",
+  "monthly", "annual", "active", "custom", "public", "private", "shared",
+  "simple", "basic", "advanced", "standard", "premium", "enterprise",
+  "startup", "scale",
 ]);
 
 function escapeRegExp(value: string): string {
@@ -137,15 +161,25 @@ function addPartialTokens(
   raw: string | null | undefined,
   reason: string,
   placeholder: string,
+  options: { minLength?: number; skipTokens?: ReadonlySet<string> } = {},
 ): void {
   const trimmed = raw?.trim() ?? "";
   if (trimmed === "") {
     return;
   }
+  const minLength = options.minLength ?? 4;
+  const skipTokens = options.skipTokens;
   const parts = trimmed
     .split(/[\s,.;:()[\]/\\|@+-]+/)
     .map((part) => part.trim())
-    .filter((part) => part.length >= 4 && !GENERIC_STOP_TOKENS.has(part.toLowerCase()));
+    .filter((part) => {
+      const lower = part.toLowerCase();
+      return (
+        part.length >= minLength &&
+        !GENERIC_STOP_TOKENS.has(lower) &&
+        !(skipTokens && skipTokens.has(lower))
+      );
+    });
   for (const part of parts) {
     const key = part.toLowerCase();
     if (seen.has(key)) {
@@ -195,6 +229,16 @@ export function buildKnownRedactionEntities(
     }
   }
 
+  const skillTokens = new Set<string>();
+  for (const skill of profile.skills) {
+    for (const part of skill.name.split(/[\s,.;:()[\]/\\|@+-]+/)) {
+      const lower = part.trim().toLowerCase();
+      if (lower.length >= 2) {
+        skillTokens.add(lower);
+      }
+    }
+  }
+
   for (const fact of profile.facts) {
     if (fact.organization) {
       addExact(exactReplacements, exactSeen, fact.organization, "[REDACTED_ORG]");
@@ -214,6 +258,7 @@ export function buildKnownRedactionEntities(
         fact.title,
         "Possible partial project name",
         "[REDACTED_PROJECT]",
+        { minLength: 5, skipTokens: skillTokens },
       );
     }
   }

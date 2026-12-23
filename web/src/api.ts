@@ -1,4 +1,10 @@
-import { isSavedPosting, type SavedPosting } from "./postings.ts";
+import {
+  isSavedPosting,
+  type BackgroundJobView,
+  type PostingViewCounts,
+  type PostingViewFilter,
+  type SavedPosting,
+} from "./postings.ts";
 
 export type AccountRole = "admin" | "member";
 export type SessionInfo =
@@ -19,7 +25,7 @@ export type UpdatePostingResult =
   | { status: "unauthenticated" };
 
 export type ListPostingsResult =
-  | { status: "ok"; postings: SavedPosting[] }
+  | { status: "ok"; postings: SavedPosting[]; counts?: PostingViewCounts }
   | { status: "unauthenticated" };
 
 export type GetPostingResult =
@@ -152,10 +158,16 @@ export async function createPosting(
   return { status: "created", posting: data };
 }
 
-/** Updates optional company name and/or position title on a saved job posting. */
+/** Updates optional company name, position title, original text, completeness override, or confirmed details on a saved job posting. */
 export async function updatePosting(
   id: number,
-  input: { companyName?: string | null; positionTitle?: string | null },
+  input: {
+    companyName?: string | null;
+    positionTitle?: string | null;
+    originalText?: string;
+    isCompleteOverride?: boolean;
+    userConfirmedDetails?: Record<string, unknown>;
+  },
   fetchFn: typeof fetch = fetch,
 ): Promise<UpdatePostingResult> {
   const response = await fetchFn(`/api/postings/${encodeURIComponent(String(id))}`, {
@@ -190,8 +202,10 @@ export async function updatePosting(
 /** Lists saved job postings for the signed-in account, newest first. */
 export async function listPostings(
   fetchFn: typeof fetch = fetch,
+  view: PostingViewFilter = "all",
 ): Promise<ListPostingsResult> {
-  const response = await fetchFn("/api/postings", {
+  const url = view === "all" ? "/api/postings" : `/api/postings?view=${encodeURIComponent(view)}`;
+  const response = await fetchFn(url, {
     method: "GET",
     mode: "same-origin",
     redirect: "error",
@@ -214,7 +228,8 @@ export async function listPostings(
   if (!postings.every(isSavedPosting)) {
     throw new Error("Unexpected postings list response");
   }
-  return { status: "ok", postings };
+  const counts = (data as { counts?: PostingViewCounts }).counts;
+  return { status: "ok", postings, ...(counts ? { counts } : {}) };
 }
 
 /** Loads a single saved job posting by ID for the signed-in account. */
@@ -241,4 +256,210 @@ export async function getPosting(
     throw new Error("Unexpected get posting response");
   }
   return { status: "ok", posting: data };
+}
+
+/** Marks a posting as applied, freezing its assessment and cancelling pending jobs. */
+export async function markPostingApplied(
+  id: number,
+  fetchFn: typeof fetch = fetch,
+): Promise<UpdatePostingResult> {
+  const response = await fetchFn(`/api/postings/${encodeURIComponent(String(id))}/mark-applied`, {
+    method: "POST",
+    mode: "same-origin",
+    redirect: "error",
+  });
+  if (response.status === 401) return { status: "unauthenticated" };
+  if (response.status === 404) return { status: "not-found" };
+  if (!response.ok) {
+    return {
+      status: "validation-error",
+      message: await readErrorMessage(response, "Could not mark posting as applied."),
+    };
+  }
+  const data: unknown = await response.json();
+  if (!isSavedPosting(data)) throw new Error("Unexpected mark-applied response");
+  return { status: "updated", posting: data };
+}
+
+/** Declines (passes on) a posting and cancels any active assessment job. */
+export async function passPosting(
+  id: number,
+  fetchFn: typeof fetch = fetch,
+): Promise<UpdatePostingResult> {
+  const response = await fetchFn(`/api/postings/${encodeURIComponent(String(id))}/pass`, {
+    method: "POST",
+    mode: "same-origin",
+    redirect: "error",
+  });
+  if (response.status === 401) return { status: "unauthenticated" };
+  if (response.status === 404) return { status: "not-found" };
+  if (!response.ok) {
+    return {
+      status: "validation-error",
+      message: await readErrorMessage(response, "Could not pass on posting."),
+    };
+  }
+  const data: unknown = await response.json();
+  if (!isSavedPosting(data)) throw new Error("Unexpected pass posting response");
+  return { status: "updated", posting: data };
+}
+
+/** Reopens a previously passed posting so it returns to active views. */
+export async function reopenPosting(
+  id: number,
+  fetchFn: typeof fetch = fetch,
+): Promise<UpdatePostingResult> {
+  const response = await fetchFn(`/api/postings/${encodeURIComponent(String(id))}/reopen`, {
+    method: "POST",
+    mode: "same-origin",
+    redirect: "error",
+  });
+  if (response.status === 401) return { status: "unauthenticated" };
+  if (response.status === 404) return { status: "not-found" };
+  if (!response.ok) {
+    return {
+      status: "validation-error",
+      message: await readErrorMessage(response, "Could not reopen posting."),
+    };
+  }
+  const data: unknown = await response.json();
+  if (!isSavedPosting(data)) throw new Error("Unexpected reopen posting response");
+  return { status: "updated", posting: data };
+}
+
+/** Enqueues a fresh assessment job for one posting. */
+export async function reassessPosting(
+  id: number,
+  fetchFn: typeof fetch = fetch,
+): Promise<
+  | { status: "ok"; job: BackgroundJobView | null }
+  | { status: "unauthenticated" }
+  | { status: "error"; message: string }
+> {
+  const response = await fetchFn(`/api/postings/${encodeURIComponent(String(id))}/reassess`, {
+    method: "POST",
+    mode: "same-origin",
+    redirect: "error",
+  });
+  if (response.status === 401) return { status: "unauthenticated" };
+  if (!response.ok) {
+    return { status: "error", message: await readErrorMessage(response, "Could not queue reassessment.") };
+  }
+  const data = (await response.json()) as { job?: BackgroundJobView | null };
+  return { status: "ok", job: data.job ?? null };
+}
+
+/** Enqueues assessment jobs for all stale unapplied postings. */
+export async function reassessStalePostings(
+  fetchFn: typeof fetch = fetch,
+): Promise<
+  | { status: "ok"; count: number }
+  | { status: "unauthenticated" }
+  | { status: "error"; message: string }
+> {
+  const response = await fetchFn("/api/postings/reassess-stale", {
+    method: "POST",
+    mode: "same-origin",
+    redirect: "error",
+  });
+  if (response.status === 401) return { status: "unauthenticated" };
+  if (!response.ok) {
+    return { status: "error", message: await readErrorMessage(response, "Could not queue stale reassessments.") };
+  }
+  const data = (await response.json()) as { count?: number };
+  return { status: "ok", count: data.count ?? 0 };
+}
+
+export type JobApiResult =
+  | { status: "ok"; job: BackgroundJobView }
+  | { status: "unauthenticated" }
+  | { status: "error"; message: string };
+
+async function callJobEndpoint(
+  url: string,
+  method: "GET" | "POST",
+  body?: unknown,
+  fetchFn: typeof fetch = fetch,
+): Promise<JobApiResult> {
+  const response = await fetchFn(url, {
+    method,
+    mode: "same-origin",
+    redirect: "error",
+    ...(body !== undefined
+      ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+      : {}),
+  });
+  if (response.status === 401) return { status: "unauthenticated" };
+  if (!response.ok) {
+    return { status: "error", message: await readErrorMessage(response, "Job action failed.") };
+  }
+  const data = (await response.json()) as { job: BackgroundJobView };
+  return { status: "ok", job: data.job };
+}
+
+export function fetchJob(jobId: number, fetchFn: typeof fetch = fetch) {
+  return callJobEndpoint(`/api/jobs/${encodeURIComponent(String(jobId))}`, "GET", undefined, fetchFn);
+}
+
+export function resolveJobSpans(
+  jobId: number,
+  resolutions: Array<{ spanId: string; action: "edit" | "remove" | "keep_safe"; replacement?: string }>,
+  fetchFn: typeof fetch = fetch,
+) {
+  return callJobEndpoint(
+    `/api/jobs/${encodeURIComponent(String(jobId))}/resolve-spans`,
+    "POST",
+    { resolutions },
+    fetchFn,
+  );
+}
+
+export function editJobPreview(jobId: number, promptText: string, fetchFn: typeof fetch = fetch) {
+  return callJobEndpoint(
+    `/api/jobs/${encodeURIComponent(String(jobId))}/edit-preview`,
+    "POST",
+    { promptText },
+    fetchFn,
+  );
+}
+
+export function sendJobPreview(jobId: number, fetchFn: typeof fetch = fetch) {
+  return callJobEndpoint(
+    `/api/jobs/${encodeURIComponent(String(jobId))}/send`,
+    "POST",
+    undefined,
+    fetchFn,
+  );
+}
+
+export function confirmJobDispatch(
+  jobId: number,
+  payloadHashHex: string,
+  confirmNonce: string,
+  fetchFn: typeof fetch = fetch,
+) {
+  return callJobEndpoint(
+    `/api/jobs/${encodeURIComponent(String(jobId))}/confirm`,
+    "POST",
+    { payloadHashHex, confirmNonce },
+    fetchFn,
+  );
+}
+
+export function cancelJob(jobId: number, fetchFn: typeof fetch = fetch) {
+  return callJobEndpoint(
+    `/api/jobs/${encodeURIComponent(String(jobId))}/cancel`,
+    "POST",
+    undefined,
+    fetchFn,
+  );
+}
+
+export function retryJob(jobId: number, fetchFn: typeof fetch = fetch) {
+  return callJobEndpoint(
+    `/api/jobs/${encodeURIComponent(String(jobId))}/retry`,
+    "POST",
+    undefined,
+    fetchFn,
+  );
 }
