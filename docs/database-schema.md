@@ -190,6 +190,19 @@ The [eleventh migration](../db/migrations/011_posting_pass_status.sql) adds
 nullable `job_postings.passed_at` with a check constraint enforcing mutual
 exclusivity with `applied_at`.
 
+## Documents, versions, and templates migration
+
+The [twelfth migration](../db/migrations/012_documents_and_templates.sql) creates
+`document_templates`, `documents`, and `document_versions` with composite
+owner-scoped foreign keys (using column-scoped `ON DELETE SET NULL (column)`
+for nullable version pointers), allowlisted font/size/color/writing-style checks,
+and extends `background_jobs` with `cv_draft`, `cover_letter_draft`, and
+`consistency_check` job types plus a partial unique index allowing at most one
+active drafting/consistency job per `(posting_id, job_type)`. See
+[ADR 0010](adr/0010-cv-and-cover-letter-drafting.md). `bash db/test-postgresql.sh`
+runs [documents_and_templates.sql](../db/tests/documents_and_templates.sql)
+alongside the earlier SQL suites.
+
 ## Ownership of linked records
 
 Relationships between account-owned records must stay within one account. For

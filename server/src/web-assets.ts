@@ -9,7 +9,7 @@ interface WebAsset {
 }
 
 const webCsp =
-  "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self' blob:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 const assetContentTypes = new Map<string, string>([
   [".js", "text/javascript; charset=utf-8"],

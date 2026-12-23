@@ -165,3 +165,47 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+/* Cover-letter TipTap editor classes (avoids inline styles under strict style-src 'self') */
+.cl-font-sans { font-family: "Liberation Sans", ui-sans-serif, system-ui, sans-serif; }
+.cl-font-serif { font-family: "Liberation Serif", Georgia, serif; }
+.cl-font-mono { font-family: "Liberation Mono", ui-monospace, monospace; }
+.cl-font-dejavu-sans { font-family: "DejaVu Sans", ui-sans-serif, sans-serif; }
+.cl-font-dejavu-serif { font-family: "DejaVu Serif", Georgia, serif; }
+
+.cl-size-9 { font-size: 9pt; }
+.cl-size-10 { font-size: 10pt; }
+.cl-size-10-5 { font-size: 10.5pt; }
+.cl-size-11 { font-size: 11pt; }
+.cl-size-12 { font-size: 12pt; }
+.cl-size-14 { font-size: 14pt; }
+
+.cl-color-charcoal { color: #1f2933; }
+.cl-color-navy { color: #102a43; }
+.cl-color-slate { color: #1f4e79; }
+.cl-color-teal { color: #0f766e; }
+.cl-color-umber { color: #7c2d12; }
+.cl-color-muted { color: #486581; }
+
+.cl-align-left { text-align: left; }
+.cl-align-center { text-align: center; }
+.cl-align-right { text-align: right; }
+.cl-align-justify { text-align: justify; }
+
+.cl-indent-1 { padding-left: 14pt; }
+.cl-indent-2 { padding-left: 28pt; }
+.cl-indent-3 { padding-left: 42pt; }
+.cl-indent-4 { padding-left: 56pt; }
+
+.cl-space-4 { margin-bottom: 4pt; }
+.cl-space-8 { margin-bottom: 8pt; }
+.cl-space-12 { margin-bottom: 12pt; }
+.cl-space-16 { margin-bottom: 16pt; }
+
+.cl-link {
+  color: var(--accent-ink);
+  text-decoration: underline;
+}
+
+.ProseMirror ul { list-style-type: disc; padding-left: 1.5rem; margin-bottom: 8pt; }
+.ProseMirror ol { list-style-type: decimal; padding-left: 1.5rem; margin-bottom: 8pt; }
