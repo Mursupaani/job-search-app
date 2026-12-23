@@ -25,8 +25,8 @@ import {
 const DEFAULT_POLL_INTERVAL_MS = 5_000;
 const DEFAULT_LEASE_MS = 90_000;
 const REQUEUE_DELAY_SECONDS = 30;
-const MAX_ASSESSMENT_OUTPUT_TOKENS = 4096;
-const MAX_CV_EXTRACT_OUTPUT_TOKENS = 4096;
+const MAX_ASSESSMENT_OUTPUT_TOKENS = 16_384;
+const MAX_CV_EXTRACT_OUTPUT_TOKENS = 16_384;
 
 interface ClaimedJobRow {
   id: number;
@@ -500,8 +500,13 @@ export class BackgroundWorker {
           this.pool,
         );
         if (!applied.ok) {
+          const hitLimit =
+            finalState.outputTokens !== null &&
+            finalState.outputTokens + (finalState.thinkingTokens ?? 0) >= finalState.maxOutputTokens - 64;
           await markJobFinished(this.pool, job.id, "failed_terminal", {
-            errorMessage: applied.error,
+            errorMessage: hitLimit
+              ? "AI response hit the output token limit before finishing JSON. Try again or pick a faster model."
+              : applied.error,
           });
           return;
         }
@@ -516,8 +521,13 @@ export class BackgroundWorker {
           this.pool,
         );
         if (!applied.ok) {
+          const hitLimit =
+            finalState.outputTokens !== null &&
+            finalState.outputTokens + (finalState.thinkingTokens ?? 0) >= finalState.maxOutputTokens - 64;
           await markJobFinished(this.pool, job.id, "failed_terminal", {
-            errorMessage: applied.error,
+            errorMessage: hitLimit
+              ? "AI response hit the output token limit before finishing JSON. Try again or pick a faster model."
+              : applied.error,
           });
           return;
         }

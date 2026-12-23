@@ -342,11 +342,16 @@ export async function generateContent(
     ? (firstCandidate.content.parts as unknown[])
     : [];
   const text = parts
-    .map((part) =>
-      typeof part === "object" && part !== null && typeof (part as { text?: unknown }).text === "string"
-        ? (part as { text: string }).text
-        : "",
-    )
+    .map((part) => {
+      if (typeof part !== "object" || part === null) {
+        return "";
+      }
+      const p = part as { text?: unknown; thought?: unknown };
+      if (p.thought === true) {
+        return "";
+      }
+      return typeof p.text === "string" ? p.text : "";
+    })
     .join("");
   const finishReason =
     typeof firstCandidate?.finishReason === "string" ? firstCandidate.finishReason : null;

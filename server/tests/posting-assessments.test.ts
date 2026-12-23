@@ -105,6 +105,14 @@ describe("posting-assessments schemas and persistence", () => {
 
     const cvBad = parseCvExtractResponse("{}");
     assert.equal(cvBad.ok, false);
+
+    const fenced = parsePostingAssessmentResponse(
+      '```json\n{"postingIsComplete":false,"incompletenessReason":"Description stops mid-sentence.","benefits":[],"skills":[],"preferenceRatings":[]}\n```',
+    );
+    assert.equal(fenced.ok, true);
+    if (fenced.ok) {
+      assert.equal(fenced.data.incompletenessReason, "Description stops mid-sentence.");
+    }
   });
 
   it("computes identical evidence fingerprint across settings-only changes", () => {

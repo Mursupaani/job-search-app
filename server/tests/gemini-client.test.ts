@@ -323,3 +323,48 @@ test("generateContent forwards responseMimeType and responseJsonSchema, omits wh
 
   assert.equal(invalidCalls, 0);
 });
+
+test("generateContent excludes thought parts from returned text", async () => {
+  const mockFetch = async () =>
+    new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: {
+              parts: [
+                { thought: true, text: "Internal reasoning draft..." },
+                { text: '{"postingIsComplete":true,"benefits":[],"skills":[],"preferenceRatings":[]}' },
+              ],
+            },
+          },
+        ],
+        usageMetadata: {
+          promptTokenCount: 10,
+          candidatesTokenCount: 20,
+          thoughtsTokenCount: 15,
+          totalTokenCount: 45,
+        },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+
+  const res = await generateContent(
+    "k",
+    {
+      modelId: "gemini-3.1-pro-preview",
+      contents: [{ role: "user", parts: [{ text: "assess" }] }],
+      maxOutputTokens: 16384,
+      responseMimeType: "application/json",
+    },
+    { fetchFn: mockFetch as typeof fetch },
+  );
+  assert.equal(res.outcome, "ok");
+  if (res.outcome === "ok") {
+    assert.equal(
+      res.text,
+      '{"postingIsComplete":true,"benefits":[],"skills":[],"preferenceRatings":[]}',
+    );
+    assert.equal(res.usage.thinkingTokens, 15);
+  }
+});
