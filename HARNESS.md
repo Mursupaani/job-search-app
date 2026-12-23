@@ -403,7 +403,7 @@ to the upload timing in [section 10](#after-the-first-milestone).
 - Accept PDF and `.docx` documents and JPEG or PNG profile photos. Verify
   the file's contents and structure on the server against the allowed type.
   Treat file extensions and browser-provided MIME types as hints.
-- Set prototype upload limits of 10 MB per document and 5 MB per photo.
+- Set prototype upload limits of 20 MB per document and 5 MB per photo.
   Limit decompressed document size and decoded image dimensions, and enforce
   time and memory limits during processing.
 - Store uploads privately and check ownership as described in section 7.

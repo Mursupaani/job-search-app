@@ -64,6 +64,48 @@ if [[ "$migrate_exit" != "0" ]]; then
     exit 1
 fi
 
+sandbox_id=$(compose ps -q document-sandbox)
+if [[ -z "$sandbox_id" ]]; then
+    echo "document-sandbox container is not running." >&2
+    exit 1
+fi
+sandbox_ports=$(docker inspect --format '{{range $port, $bindings := .NetworkSettings.Ports}}{{if $bindings}}{{$port}} {{end}}{{end}}' "$sandbox_id")
+if [[ -n "$sandbox_ports" ]]; then
+    echo "Unexpected published ports on document-sandbox container: $sandbox_ports" >&2
+    exit 1
+fi
+sandbox_networks=$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$sandbox_id")
+if [[ "$sandbox_networks" != "${COMPOSE_PROJECT_NAME}_internal " ]]; then
+    echo "Expected document-sandbox to attach only to internal network, got: $sandbox_networks" >&2
+    exit 1
+fi
+sandbox_readonly=$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$sandbox_id")
+if [[ "$sandbox_readonly" != "true" ]]; then
+    echo "Expected document-sandbox ReadonlyRootfs=true, got: $sandbox_readonly" >&2
+    exit 1
+fi
+sandbox_env=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$sandbox_id")
+for forbidden_var in POSTGRES_PASSWORD PGPASSWORD AI_KEY_ENCRYPTION_KEY GEMINI_API_KEY; do
+    if printf '%s\n' "$sandbox_env" | grep -q "^${forbidden_var}="; then
+        echo "Forbidden credential env var found in document-sandbox: $forbidden_var" >&2
+        exit 1
+    fi
+done
+compose exec -T document-sandbox sh -ec '
+    for path in tests exercise db scripts web-dist src/db.ts src/ai-crypto.ts src/ai-gateway.ts src/app-server.ts node_modules/typescript node_modules/@types; do
+        if test -e "$path"; then
+            echo "Unexpected path found in document-sandbox container: $path" >&2
+            exit 1
+        fi
+    done
+    for required_path in src/document-sandbox-server.ts src/pdf-extract.ts src/pdf-extract-worker.ts; do
+        if test ! -e "$required_path"; then
+            echo "Required path missing from document-sandbox container: $required_path" >&2
+            exit 1
+        fi
+    done
+'
+
 compose exec -T app sh -ec '
     for path in tests exercise db scripts src/local-auth-server.ts src/auth-check-form.html src/auth-check-form.js node_modules/typescript node_modules/@types; do
         if test -e "$path"; then
@@ -71,7 +113,7 @@ compose exec -T app sh -ec '
             exit 1
         fi
     done
-    for required_path in src/ai-crypto.ts src/ai-gateway.ts src/ai-limits.ts src/ai-redaction.ts src/ai-routes.ts src/app-server.ts src/career-profile.ts src/db.ts src/ecb-rates.ts src/gemini-client.ts src/matching-scoring.ts src/matching.ts web-dist/index.html; do
+    for required_path in src/ai-crypto.ts src/ai-gateway.ts src/ai-limits.ts src/ai-redaction.ts src/ai-routes.ts src/app-server.ts src/career-profile.ts src/cv-files.ts src/db.ts src/ecb-rates.ts src/gemini-client.ts src/matching-scoring.ts src/matching.ts src/pdf-extract.ts web-dist/index.html; do
         if test ! -e "$required_path"; then
             echo "Required product path missing from app container: $required_path" >&2
             exit 1
@@ -295,6 +337,46 @@ if [[ -z "$ai_attempt_id" ]]; then
     exit 1
 fi
 
+# Generate a minimal valid fictional PDF fixture for end-to-end Compose sandbox + persistence check.
+node -e '
+const fs = require("fs");
+const stream = "BT /F1 12 Tf 1 0 0 1 40 760 Tm (Aino Esimerkki - Senior TypeScript Developer Helsinki 2022-2026) Tj ET";
+const objs = [
+  "<< /Type /Catalog /Pages 2 0 R >>",
+  "<< /Type /Pages /Count 1 /Kids [4 0 R] >>",
+  "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+  "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>",
+  `<< /Length ${Buffer.byteLength(stream, "latin1")} >>\nstream\n${stream}\nendstream`
+];
+let pdf = "%PDF-1.4\n";
+const offsets = [0];
+for (let i = 0; i < objs.length; i++) {
+  offsets.push(Buffer.byteLength(pdf, "latin1"));
+  pdf += `${i + 1} 0 obj\n${objs[i]}\nendobj\n`;
+}
+const xref = Buffer.byteLength(pdf, "latin1");
+pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+for (let i = 1; i <= objs.length; i++) {
+  pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+}
+pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+fs.writeFileSync(process.argv[1], Buffer.from(pdf, "latin1"));
+' "$tmp_dir/fictional-cv.pdf"
+
+cv_upload_body=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert.pem" \
+    --cookie "$tmp_dir/cookies.txt" \
+    --request POST \
+    -H 'Origin: https://127.0.0.1:3000' \
+    -H 'Content-Type: application/pdf' \
+    -H 'X-Filename: Compose_CV.pdf' \
+    --data-binary "@$tmp_dir/fictional-cv.pdf" \
+    https://127.0.0.1:3000/api/profile/cv-files)
+cv_file_id=$(printf '%s' "$cv_upload_body" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!d.extractedText.includes("Aino Esimerkki") || d.pageCount !== 1) process.exit(1); console.log(d.file.id);')
+if [[ ! "$cv_file_id" =~ ^[0-9]+$ ]]; then
+    echo "Unexpected cv-files upload response: $cv_upload_body" >&2
+    exit 1
+fi
+
 compose down
 if ! compose up --wait --wait-timeout 90; then
     compose logs >&2 || true
@@ -352,6 +434,36 @@ reopened_ai_req=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert-afte
     "https://127.0.0.1:3000/api/ai/requests/${ai_attempt_id}")
 if [[ "$reopened_ai_req" != *'"status":"awaiting_preview"'* ]] || [[ "$reopened_ai_req" != *'Fictional restart preview check'* ]]; then
     echo "Expected pending AI preview to persist across restart without dispatching, got: $reopened_ai_req" >&2
+    exit 1
+fi
+
+reopened_cv_files=$(curl --fail --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+    --cookie "$tmp_dir/cookies.txt" \
+    https://127.0.0.1:3000/api/profile/cv-files)
+if [[ "$reopened_cv_files" != *'"originalFilename":"Compose_CV.pdf"'* ]]; then
+    echo "Expected uploaded CV metadata to persist across restart, got: $reopened_cv_files" >&2
+    exit 1
+fi
+
+cv_cross_delete_status=$(curl --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+    --cookie "$tmp_dir/member-cookies.txt" \
+    --output /dev/null --write-out '%{http_code}' \
+    --request DELETE \
+    -H 'Origin: https://127.0.0.1:3000' \
+    "https://127.0.0.1:3000/api/profile/cv-files/${cv_file_id}")
+if [[ "$cv_cross_delete_status" != "404" ]]; then
+    echo "Expected 404 when member deletes admin CV file, got $cv_cross_delete_status" >&2
+    exit 1
+fi
+
+cv_delete_status=$(curl --silent --show-error --cacert "$tmp_dir/cert-after-restart.pem" \
+    --cookie "$tmp_dir/cookies.txt" \
+    --output /dev/null --write-out '%{http_code}' \
+    --request DELETE \
+    -H 'Origin: https://127.0.0.1:3000' \
+    "https://127.0.0.1:3000/api/profile/cv-files/${cv_file_id}")
+if [[ "$cv_delete_status" != "204" ]]; then
+    echo "Expected 204 when owner deletes CV file, got $cv_delete_status" >&2
     exit 1
 fi
 

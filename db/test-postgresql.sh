@@ -16,12 +16,17 @@ esac
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 container=""
+sandbox_container=""
 server_container=""
 cert_dir=""
 cleanup() {
     if [[ -n "$server_container" ]]; then
         docker stop "$server_container" >/dev/null 2>&1 || true
         docker rm -f "$server_container" >/dev/null 2>&1 || true
+    fi
+    if [[ -n "$sandbox_container" ]]; then
+        docker stop "$sandbox_container" >/dev/null 2>&1 || true
+        docker rm -f "$sandbox_container" >/dev/null 2>&1 || true
     fi
     if [[ -n "$container" ]]; then
         docker stop "$container" >/dev/null 2>&1 || true
@@ -71,10 +76,45 @@ docker exec --env PGHOST=127.0.0.1 --env PGUSER=postgres --env PGDATABASE=job_se
 
 if [[ "$mode" == --app-check ]]; then
     app_enc_key=$(openssl rand -hex 32)
+    sandbox_image=$(docker build --quiet --file server/Dockerfile --target document-sandbox .)
+    sandbox_container=$(docker run --detach --init --network "container:$container" \
+        --read-only --tmpfs /tmp:size=64m,noexec,nosuid,nodev \
+        --cap-drop ALL --security-opt no-new-privileges:true \
+        --memory 512m --cpus 1 \
+        --env DOCUMENT_SANDBOX_HOST=127.0.0.1 \
+        --env DOCUMENT_SANDBOX_PORT=4100 \
+        "$sandbox_image")
+    for attempt in {1..30}; do
+        if docker exec "$sandbox_container" node -e \
+            'fetch("http://127.0.0.1:4100/health", { signal: AbortSignal.timeout(1000) }).then(response => { if (!response.ok) process.exit(1); })' \
+            >/dev/null 2>&1; then
+            break
+        fi
+        if (( attempt == 30 )); then
+            echo "The disposable document-sandbox did not become ready." >&2
+            exit 1
+        fi
+        sleep 1
+    done
+    docker exec "$sandbox_container" sh -ec '
+        for path in tests exercise db scripts web-dist src/db.ts src/ai-crypto.ts src/ai-gateway.ts src/app-server.ts node_modules/typescript node_modules/@types; do
+            if test -e "$path"; then
+                echo "Unexpected path found in document-sandbox image: $path" >&2
+                exit 1
+            fi
+        done
+        for required_path in src/document-sandbox-server.ts src/pdf-extract.ts src/pdf-extract-worker.ts; do
+            if test ! -e "$required_path"; then
+                echo "Required path missing from document-sandbox image: $required_path" >&2
+                exit 1
+            fi
+        done
+    '
     server_image=$(docker build --quiet --file server/Dockerfile --target app .)
     server_container=$(docker run --detach --init --network "container:$container" \
         --env PGHOST=127.0.0.1 --env PGUSER=postgres --env PGDATABASE=job_search_test \
         --env HTTPS_HOST=127.0.0.1 \
+        --env DOCUMENT_SANDBOX_URL=http://127.0.0.1:4100 \
         --env AI_KEY_ENCRYPTION_KEY="$app_enc_key" \
         --env NODE_EXTRA_CA_CERTS=/tmp/job-search-tls/cert.pem \
         "$server_image")
@@ -97,7 +137,7 @@ if [[ "$mode" == --app-check ]]; then
                 exit 1
             fi
         done
-        for required_path in src/ai-crypto.ts src/ai-gateway.ts src/ai-limits.ts src/ai-redaction.ts src/ai-routes.ts src/app-server.ts src/career-profile.ts src/db.ts src/ecb-rates.ts src/gemini-client.ts src/http-request.ts src/matching-scoring.ts src/matching.ts web-dist/index.html; do
+        for required_path in src/ai-crypto.ts src/ai-gateway.ts src/ai-limits.ts src/ai-redaction.ts src/ai-routes.ts src/app-server.ts src/career-profile.ts src/cv-files.ts src/db.ts src/ecb-rates.ts src/gemini-client.ts src/http-request.ts src/matching-scoring.ts src/matching.ts src/pdf-extract.ts web-dist/index.html; do
             if test ! -e "$required_path"; then
                 echo "Required product path missing from the app image: $required_path" >&2
                 exit 1
@@ -111,15 +151,25 @@ if [[ "$mode" == --app-check ]]; then
     docker run --rm --network "container:$container" \
         --mount "type=bind,source=$cert_dir/cert.pem,target=/tmp/app-cert.pem,readonly" \
         --env PGHOST=127.0.0.1 --env PGUSER=postgres --env PGDATABASE=job_search_test \
+        --env DOCUMENT_SANDBOX_URL=http://127.0.0.1:4100 \
+        --env AI_KEY_ENCRYPTION_KEY="$app_enc_key" \
         --env NODE_EXTRA_CA_CERTS=/tmp/app-cert.pem \
         "$test_image" \
-        node --test --test-concurrency=1 tests/ai-api.test.ts tests/ai-crypto.test.ts tests/ai-gateway.test.ts tests/ai-limits.test.ts tests/ai-redaction.test.ts tests/app-server.test.ts tests/career-profile.test.ts tests/db.test.ts tests/ecb-rates.test.ts tests/gemini-client.test.ts tests/http-response.test.ts tests/http-server.test.ts tests/job-postings.test.ts tests/matching-scoring.test.ts tests/matching.test.ts tests/web-app.test.ts
+        node --test --test-concurrency=1 tests/ai-api.test.ts tests/ai-crypto.test.ts tests/ai-gateway.test.ts tests/ai-limits.test.ts tests/ai-redaction.test.ts tests/app-server.test.ts tests/career-profile.test.ts tests/cv-files.test.ts tests/db.test.ts tests/document-sandbox.test.ts tests/ecb-rates.test.ts tests/gemini-client.test.ts tests/http-response.test.ts tests/http-server.test.ts tests/job-postings.test.ts tests/matching-scoring.test.ts tests/matching.test.ts tests/pdf-extract.test.ts tests/web-app.test.ts
     docker kill --signal=SIGTERM "$server_container" >/dev/null
     exit_code=$(docker wait "$server_container")
     docker rm "$server_container" >/dev/null
     server_container=""
     if [[ "$exit_code" != "0" ]]; then
         echo "Expected graceful SIGTERM exit code 0, got $exit_code" >&2
+        exit 1
+    fi
+    docker kill --signal=SIGTERM "$sandbox_container" >/dev/null
+    sandbox_exit_code=$(docker wait "$sandbox_container")
+    docker rm "$sandbox_container" >/dev/null
+    sandbox_container=""
+    if [[ "$sandbox_exit_code" != "0" ]]; then
+        echo "Expected graceful document-sandbox SIGTERM exit code 0, got $sandbox_exit_code" >&2
         exit 1
     fi
 elif [[ "$mode" == --verify-password ]]; then
@@ -194,4 +244,5 @@ SQL
     run_sql < "$repo_root/db/tests/matching.sql"
     run_sql < "$repo_root/db/tests/job_posting_metadata.sql"
     run_sql < "$repo_root/db/tests/ai_gateway.sql"
+    run_sql < "$repo_root/db/tests/uploaded_files.sql"
 fi

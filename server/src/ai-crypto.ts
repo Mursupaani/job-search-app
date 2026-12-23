@@ -8,7 +8,7 @@ import {
 } from "node:crypto";
 import type { QueryExecutor } from "./db.ts";
 
-export type SecretPurpose = "gemini-api-key" | "ai-staged-payload";
+export type SecretPurpose = "gemini-api-key" | "ai-staged-payload" | "uploaded-file";
 
 export interface EncryptedEnvelope {
   ciphertext: Buffer;
@@ -78,9 +78,9 @@ function deriveSubkey(masterKey: Buffer, purpose: SecretPurpose): Buffer {
   return Buffer.from(derived);
 }
 
-/** Encrypts UTF-8 plaintext using AES-256-GCM with an HKDF-SHA256 purpose subkey and AAD. */
-export function encryptSecret(
-  plaintext: string,
+/** Encrypts binary bytes using AES-256-GCM with an HKDF-SHA256 purpose subkey and AAD. */
+export function encryptBinarySecret(
+  plaintext: Buffer,
   masterKey: Buffer,
   purpose: SecretPurpose,
   aad: string,
@@ -89,9 +89,33 @@ export function encryptSecret(
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", subkey, iv, { authTagLength: 16 });
   cipher.setAAD(Buffer.from(aad, "utf8"));
-  const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   const tag = cipher.getAuthTag();
   return { ciphertext, iv, tag };
+}
+
+/** Decrypts an AES-256-GCM binary envelope using an HKDF-SHA256 purpose subkey and AAD. */
+export function decryptBinarySecret(
+  envelope: EncryptedEnvelope,
+  masterKey: Buffer,
+  purpose: SecretPurpose,
+  aad: string,
+): Buffer {
+  const subkey = deriveSubkey(masterKey, purpose);
+  const decipher = createDecipheriv("aes-256-gcm", subkey, envelope.iv, { authTagLength: 16 });
+  decipher.setAAD(Buffer.from(aad, "utf8"));
+  decipher.setAuthTag(envelope.tag);
+  return Buffer.concat([decipher.update(envelope.ciphertext), decipher.final()]);
+}
+
+/** Encrypts UTF-8 plaintext using AES-256-GCM with an HKDF-SHA256 purpose subkey and AAD. */
+export function encryptSecret(
+  plaintext: string,
+  masterKey: Buffer,
+  purpose: SecretPurpose,
+  aad: string,
+): EncryptedEnvelope {
+  return encryptBinarySecret(Buffer.from(plaintext, "utf8"), masterKey, purpose, aad);
 }
 
 /** Decrypts an AES-256-GCM envelope using an HKDF-SHA256 purpose subkey and AAD. */
@@ -101,12 +125,7 @@ export function decryptSecret(
   purpose: SecretPurpose,
   aad: string,
 ): string {
-  const subkey = deriveSubkey(masterKey, purpose);
-  const decipher = createDecipheriv("aes-256-gcm", subkey, envelope.iv, { authTagLength: 16 });
-  decipher.setAAD(Buffer.from(aad, "utf8"));
-  decipher.setAuthTag(envelope.tag);
-  const plaintext = Buffer.concat([decipher.update(envelope.ciphertext), decipher.final()]);
-  return plaintext.toString("utf8");
+  return decryptBinarySecret(envelope, masterKey, purpose, aad).toString("utf8");
 }
 
 /** Computes a SHA-256 digest buffer for canonical payload/nonce binding. */
@@ -126,6 +145,10 @@ export const GEMINI_KEY_AAD = "app_ai_settings:1:gemini_api_key";
 
 export function stagedPayloadAad(attemptId: string, accountId: number): string {
   return `ai_requests:${attemptId}:${accountId}:staged_payload`;
+}
+
+export function uploadedFileAad(fileId: number, ownerId: number, purpose: string): string {
+  return `uploaded_files:${fileId}:${ownerId}:${purpose}`;
 }
 
 /**
