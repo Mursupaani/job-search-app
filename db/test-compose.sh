@@ -98,7 +98,7 @@ compose exec -T document-sandbox sh -ec '
             exit 1
         fi
     done
-    for required_path in src/document-sandbox-server.ts src/pdf-extract.ts src/pdf-extract-worker.ts; do
+    for required_path in /usr/local/bin/typst /opt/typst-fonts src/document-sandbox-server.ts src/pdf-extract.ts src/pdf-extract-worker.ts src/typst-render.ts; do
         if test ! -e "$required_path"; then
             echo "Required path missing from document-sandbox container: $required_path" >&2
             exit 1
@@ -107,13 +107,13 @@ compose exec -T document-sandbox sh -ec '
 '
 
 compose exec -T app sh -ec '
-    for path in tests exercise db scripts src/local-auth-server.ts src/auth-check-form.html src/auth-check-form.js node_modules/typescript node_modules/@types; do
+    for path in /usr/local/bin/typst /opt/typst-fonts src/typst-render.ts tests exercise db scripts src/local-auth-server.ts src/auth-check-form.html src/auth-check-form.js node_modules/typescript node_modules/@types; do
         if test -e "$path"; then
-            echo "Test, exercise, migration, or dev-only path found in app container: $path" >&2
+            echo "Test, exercise, migration, sandbox-only, or dev-only path found in app container: $path" >&2
             exit 1
         fi
     done
-    for required_path in src/ai-crypto.ts src/ai-gateway.ts src/ai-limits.ts src/ai-redaction.ts src/ai-routes.ts src/app-server.ts src/career-profile.ts src/cv-files.ts src/db.ts src/ecb-rates.ts src/gemini-client.ts src/matching-scoring.ts src/matching.ts src/pdf-extract.ts web-dist/index.html; do
+    for required_path in src/ai-crypto.ts src/ai-gateway.ts src/ai-limits.ts src/ai-redaction.ts src/ai-routes.ts src/app-server.ts src/career-profile.ts src/cv-files.ts src/db.ts src/ecb-rates.ts src/gemini-client.ts src/matching-scoring.ts src/matching.ts src/pdf-extract.ts src/typst-client.ts src/typst-templates.ts web-dist/index.html; do
         if test ! -e "$required_path"; then
             echo "Required product path missing from app container: $required_path" >&2
             exit 1
