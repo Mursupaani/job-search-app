@@ -185,7 +185,8 @@ export async function listSupportedModels(
   return { ok: true, models };
 }
 
-function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
+/** Returns true when value is a non-null plain object (Object or null prototype), not an array. */
+export function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
   }
@@ -209,6 +210,7 @@ export async function generateContent(
   if (request.responseMimeType !== undefined && request.responseMimeType !== "application/json") {
     return { outcome: "terminal_client_error", errorCode: "INVALID_RESPONSE_MIME_TYPE" };
   }
+  let normalizedSchema: Record<string, unknown> | undefined;
   if (request.responseJsonSchema !== undefined) {
     if (request.responseMimeType !== "application/json") {
       return { outcome: "terminal_client_error", errorCode: "INVALID_RESPONSE_SCHEMA" };
@@ -216,11 +218,17 @@ export async function generateContent(
     if (!isPlainJsonObject(request.responseJsonSchema)) {
       return { outcome: "terminal_client_error", errorCode: "INVALID_RESPONSE_SCHEMA" };
     }
+    let serialized: string;
     try {
-      JSON.stringify(request.responseJsonSchema);
+      serialized = JSON.stringify(request.responseJsonSchema);
     } catch {
       return { outcome: "terminal_client_error", errorCode: "INVALID_RESPONSE_SCHEMA" };
     }
+    const parsed: unknown = JSON.parse(serialized);
+    if (!isPlainJsonObject(parsed)) {
+      return { outcome: "terminal_client_error", errorCode: "INVALID_RESPONSE_SCHEMA" };
+    }
+    normalizedSchema = parsed;
   }
 
   const fetchFn = deps.fetchFn ?? fetch;
@@ -233,8 +241,8 @@ export async function generateContent(
   if (request.responseMimeType !== undefined) {
     generationConfig.responseMimeType = request.responseMimeType;
   }
-  if (request.responseJsonSchema !== undefined) {
-    generationConfig.responseJsonSchema = request.responseJsonSchema;
+  if (normalizedSchema !== undefined) {
+    generationConfig.responseJsonSchema = normalizedSchema;
   }
 
   const body: Record<string, unknown> = {

@@ -475,7 +475,8 @@ function canonicalizeJsonValue(value: unknown): unknown {
     return value.map(canonicalizeJsonValue);
   }
   if (typeof value === "object" && value !== null) {
-    const sorted: Record<string, unknown> = {};
+    // Null-prototype map ensures own "__proto__" keys stay ordinary properties instead of mutating the prototype.
+    const sorted: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     for (const key of Object.keys(value as Record<string, unknown>).sort()) {
       const entry = (value as Record<string, unknown>)[key];
       if (entry !== undefined) {

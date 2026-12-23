@@ -29,7 +29,12 @@ import {
   type UncertainSpan,
 } from "./ai-redaction.ts";
 import { getPool, withTransaction, type QueryExecutor } from "./db.ts";
-import { createGeminiClient, MODEL_ID_PATTERN, type GeminiClient } from "./gemini-client.ts";
+import {
+  createGeminiClient,
+  isPlainJsonObject,
+  MODEL_ID_PATTERN,
+  type GeminiClient,
+} from "./gemini-client.ts";
 import type { Pool } from "pg";
 
 export type AiTaskType =
@@ -67,14 +72,6 @@ export interface GatewayDeps {
 
 const MAX_RESPONSE_JSON_SCHEMA_BYTES = 32_768;
 
-function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
-
 function validateStructuredOutputConfig(
   responseMimeType: unknown,
   responseJsonSchema: unknown,
@@ -105,10 +102,14 @@ function validateStructuredOutputConfig(
   if (Buffer.byteLength(serialized, "utf8") > MAX_RESPONSE_JSON_SCHEMA_BYTES) {
     return { ok: false, error: "responseJsonSchema exceeds the 32 KiB limit." };
   }
+  const parsed: unknown = JSON.parse(serialized);
+  if (!isPlainJsonObject(parsed)) {
+    return { ok: false, error: "responseJsonSchema must serialize to a plain JSON object." };
+  }
   return {
     ok: true,
     responseMimeType: "application/json",
-    responseJsonSchema: JSON.parse(serialized) as Record<string, unknown>,
+    responseJsonSchema: parsed,
   };
 }
 

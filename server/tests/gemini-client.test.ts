@@ -295,7 +295,7 @@ test("generateContent forwards responseMimeType and responseJsonSchema, omits wh
     errorCode: "INVALID_RESPONSE_MIME_TYPE",
   });
 
-  for (const badSchema of [null, [], "not-an-object", 42]) {
+  for (const badSchema of [null, [], "not-an-object", 42, { toJSON: () => "scalar" }, { toJSON: () => [] }]) {
     const res = await generateContent(
       "k",
       {
