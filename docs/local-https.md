@@ -11,8 +11,14 @@ This creates a local gitignored `.env` (mode `0600`) with generated
 yet, starts Docker Compose (`postgres` -> `migrate` -> `app`), seeds both a
 fictional admin account (`fictional-pilot`) and a fictional member account
 (`fictional-member`) on first run, and exports the active public TLS
-certificate path. Re-run `bash scripts/dev.sh --reset-passwords` to rotate the
-disposable passwords and revoke existing sessions for those seeded accounts.
+certificate to the gitignored `local-https-cert.pem` (overwritten on each
+start). Manage the persistent stack with:
+
+- `bash scripts/dev.sh --reset-passwords` — rotate disposable passwords and
+  revoke existing sessions for the seeded accounts.
+- `bash scripts/dev.sh --reset` (or `--reset --yes`) — wipe the persistent
+  `postgres_data` volume (after confirmation), restart Compose, and reseed.
+- `bash scripts/dev.sh --stop` — stop Compose and remove `local-https-cert.pem`.
 
 To configure `.env` manually instead (for example, to supply a Paid Tier
 `GEMINI_API_KEY`), copy [`.env.example`](../.env.example):
@@ -72,9 +78,13 @@ printf '{"adminPassword":"%s","memberPassword":"%s"}\n' "$admin_pw" "$member_pw"
   docker compose run --rm -T --build seed-fictional-account
 ```
 
-It idempotently creates both `fictional-pilot` (admin) and `fictional-member`
-(member) with pre-filled fictional profiles. Pass `--reset-passwords` to rotate
-their disposable passwords and revoke their active sessions:
+It idempotently creates both `fictional-pilot` (admin: pre-filled profile, 2
+sample fictional postings, and sample matching settings/preferences) and
+`fictional-member` (member: pre-filled profile, 1 distinct fictional posting,
+and a fresh matching onboarding state). If an existing account already holds
+either fictional sign-in email under a different username, seeding aborts
+cleanly and rolls back. Pass `--reset-passwords` to rotate their disposable
+passwords and revoke their active sessions:
 
 ```sh
 bash scripts/dev.sh --reset-passwords

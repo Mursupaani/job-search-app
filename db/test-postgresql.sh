@@ -91,7 +91,7 @@ if [[ "$mode" == --app-check ]]; then
         sleep 1
     done
     docker exec "$server_container" sh -ec '
-        for path in tests exercise db src/local-auth-server.ts src/auth-check-form.html src/auth-check-form.js node_modules/typescript node_modules/@types; do
+        for path in tests exercise db scripts src/local-auth-server.ts src/auth-check-form.html src/auth-check-form.js node_modules/typescript node_modules/@types; do
             if test -e "$path"; then
                 echo "Test, exercise, migration, or dev-only path found in the app image: $path" >&2
                 exit 1

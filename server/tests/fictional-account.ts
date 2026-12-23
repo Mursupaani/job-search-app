@@ -111,6 +111,101 @@ async function seedFictionalProfile(client: Client, accountId: number): Promise<
       );
     }
   }
+
+  await client.query(
+    `INSERT INTO job_postings (owner_id, original_text, source_url, company_name, position_title)
+     VALUES
+       (
+         $1,
+         $2,
+         'https://jobs.example.test/kallio/full-stack-ts',
+         'Kallio Software Example Oy',
+         'Full-Stack TypeScript Developer'
+       ),
+       (
+         $1,
+         $3,
+         NULL,
+         'Saimaa Cloud Example Oy',
+         'Junior Platform Engineer'
+       )`,
+    [
+      accountId,
+      [
+        "Kallio Software Example Oy is hiring a Full-Stack TypeScript Developer in Helsinki (hybrid).",
+        "",
+        "What you will do:",
+        "- Build Node.js HTTP APIs and React interfaces in TypeScript.",
+        "- Design PostgreSQL schemas, migrations, and automated integration tests.",
+        "",
+        "Requirements:",
+        "- Solid experience with TypeScript and relational SQL (PostgreSQL).",
+        "- Working proficiency in English; Finnish is a plus.",
+        "",
+        "Compensation & benefits:",
+        "- Monthly gross salary EUR 4,200-4,800.",
+        "- Lunch and commute benefit, flexible hybrid schedule.",
+      ].join("\n"),
+      [
+        "Saimaa Cloud Example Oy seeks a Junior Platform Engineer (remote in Finland).",
+        "",
+        "Responsibilities:",
+        "- Maintain Docker-based developer tooling and PostgreSQL deployments.",
+        "- Write clear technical documentation and CI smoke checks.",
+        "",
+        "Nice to have:",
+        "- Familiarity with TypeScript, Linux containers, and GitHub Actions.",
+      ].join("\n"),
+    ],
+  );
+
+  await client.query(
+    `INSERT INTO matching_settings (
+       account_id, skills_minimum, interests_minimum, practical_fit_minimum, setup_completed_at
+     )
+     VALUES ($1, 0.7000, 0.6500, 0.7000, CURRENT_TIMESTAMP)`,
+    [accountId],
+  );
+
+  await client.query(
+    `INSERT INTO preferences (
+       account_id, pool, label, criterion_key, status, preference_value, multiplier,
+       value_type, target_value, zero_score_value, numeric_unit, category_ratings,
+       notes, sort_order, source
+     )
+     VALUES
+       (
+         $1, 'day_to_day', 'Pair programming and thorough code reviews', NULL, 'decided', 1.0, 1.0000,
+         'qualitative', NULL, NULL, NULL, NULL,
+         'Enjoys collaborative engineering and constructive reviews.', 0, 'manual'
+       ),
+       (
+         $1, 'role', 'Full-stack product engineering', NULL, 'decided', 1.0, 1.0000,
+         'qualitative', NULL, NULL, NULL, NULL,
+         'Prefers owning features across API, SQL, and UI.', 0, 'manual'
+       ),
+       (
+         $1, 'company_and_team', 'Small-to-medium product team (10-80 engineers)', NULL, 'decided', 0.5, 1.0000,
+         'qualitative', NULL, NULL, NULL, NULL,
+         NULL, 0, 'manual'
+       ),
+       (
+         $1, 'core_practical', 'Monthly gross salary', 'monthly_salary_eur', 'decided', 1.0, 1.0000,
+         'numeric_range', 4200.0000, 3400.0000, 'EUR/month', NULL,
+         'Fictional prototype target range.', 0, 'manual'
+       ),
+       (
+         $1, 'core_practical', 'Work arrangement', 'work_arrangement', 'decided', 1.0, 1.0000,
+         'categorical', NULL, NULL, NULL, '{"remote":1,"hybrid":0.75,"onsite":0.25}'::jsonb,
+         'Prefers remote or flexible hybrid in Helsinki.', 1, 'manual'
+       ),
+       (
+         $1, 'benefits', 'Lunch and commute benefit', NULL, 'decided', 0.5, 1.0000,
+         'qualitative', NULL, NULL, NULL, NULL,
+         NULL, 0, 'manual'
+       )`,
+    [accountId],
+  );
 }
 
 async function seedFictionalMemberProfile(client: Client, accountId: number): Promise<void> {
@@ -186,6 +281,31 @@ async function seedFictionalMemberProfile(client: Client, accountId: number): Pr
       );
     }
   }
+
+  await client.query(
+    `INSERT INTO job_postings (owner_id, original_text, source_url, company_name, position_title)
+     VALUES (
+       $1,
+       $2,
+       'https://jobs.example.test/tammer/go-backend',
+       'Tammer Data Example Oy',
+       'Go Backend Engineer'
+     )`,
+    [
+      accountId,
+      [
+        "Tammer Data Example Oy is looking for a Go Backend Engineer in Tampere.",
+        "",
+        "What you will build:",
+        "- Concurrent Go data-ingestion services backed by PostgreSQL.",
+        "- Query tuning, indexing improvements, and developer CLI tooling.",
+        "",
+        "Requirements:",
+        "- Strong Go and PostgreSQL fundamentals.",
+        "- Fluent English for daily engineering collaboration.",
+      ].join("\n"),
+    ],
+  );
 }
 
 export async function createFictionalAccount(
@@ -302,9 +422,9 @@ export async function ensureFictionalAccounts(
     await client.query("BEGIN");
     try {
       for (const spec of FICTIONAL_ACCOUNTS) {
-        const existing = await client.query<{ id: number }>(
-          "SELECT id FROM accounts WHERE username = $1",
-          [spec.username],
+        const existing = await client.query<{ id: number; username: string; sign_in_email: string }>(
+          "SELECT id, username, sign_in_email FROM accounts WHERE username = $1 OR lower(sign_in_email) = lower($2)",
+          [spec.username, spec.email],
         );
         const supplied = spec.role === "admin" ? options.adminPassword : options.memberPassword;
         if (existing.rows.length === 0) {
@@ -316,19 +436,26 @@ export async function ensureFictionalAccounts(
           );
           await spec.seedProfile(client, inserted.rows[0].id);
           lines.push(`Seeded ${spec.roleKey} account: ${spec.username} (${spec.email})`);
-        } else if (options.resetPasswords) {
-          const password = validateSeedPassword(supplied, spec.stdinField);
-          const passwordHash = await hashPassword(password);
-          const accountId = existing.rows[0].id;
-          await client.query(
-            "UPDATE accounts SET password_hash = $1 WHERE id = $2",
-            [passwordHash, accountId],
-          );
-          await client.query("DELETE FROM sessions WHERE account_id = $1", [accountId]);
-          lines.push(`Reset password for ${spec.roleKey} account: ${spec.username} (${spec.email})`);
+        } else if (existing.rows.length === 1 && existing.rows[0].username === spec.username) {
+          if (options.resetPasswords) {
+            const password = validateSeedPassword(supplied, spec.stdinField);
+            const passwordHash = await hashPassword(password);
+            const accountId = existing.rows[0].id;
+            await client.query(
+              "UPDATE accounts SET password_hash = $1 WHERE id = $2",
+              [passwordHash, accountId],
+            );
+            await client.query("DELETE FROM sessions WHERE account_id = $1", [accountId]);
+            lines.push(`Reset password for ${spec.roleKey} account: ${spec.username} (${spec.email})`);
+          } else {
+            lines.push(
+              `${spec.roleLabel} account already exists: ${spec.username} (re-run with --reset-passwords to rotate its disposable password)`,
+            );
+          }
         } else {
-          lines.push(
-            `${spec.roleLabel} account already exists: ${spec.username} (re-run with --reset-passwords to rotate its disposable password)`,
+          const conflictNames = existing.rows.map((row) => row.username ?? "(unnamed)").join(", ");
+          throw new Error(
+            `Cannot seed ${spec.username}: sign-in email ${spec.email} conflicts with existing account(s) (${conflictNames}).`,
           );
         }
       }
