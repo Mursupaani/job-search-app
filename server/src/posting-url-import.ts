@@ -177,7 +177,7 @@ function extractHiringOrgName(raw: unknown): string | null {
 
 function formatLocationValue(value: unknown): string[] {
   if (typeof value === "string") {
-    const cleaned = normalizeSingleLine(value);
+    const cleaned = cleanNonPlaceholder(value);
     return cleaned ? [cleaned] : [];
   }
   if (Array.isArray(value)) {
@@ -189,7 +189,7 @@ function formatLocationValue(value: unknown): string[] {
   const record = value as Record<string, unknown>;
   const address = record.address;
   if (typeof address === "string") {
-    const cleaned = normalizeSingleLine(address);
+    const cleaned = cleanNonPlaceholder(address);
     return cleaned ? [cleaned] : [];
   }
   if (typeof address === "object" && address !== null && !Array.isArray(address)) {
@@ -203,7 +203,7 @@ function formatLocationValue(value: unknown): string[] {
       return [parts.join(", ")];
     }
   }
-  const fallbackName = normalizeSingleLine(record.name);
+  const fallbackName = cleanNonPlaceholder(record.name);
   return fallbackName ? [fallbackName] : [];
 }
 
@@ -224,9 +224,9 @@ function formatSalaryValue(raw: unknown): string | null {
   }
   if (typeof val === "object" && val !== null && !Array.isArray(val)) {
     const range = val as Record<string, unknown>;
-    const min = range.minValue !== undefined ? cleanNonPlaceholder(String(range.minValue)) : null;
-    const max = range.maxValue !== undefined ? cleanNonPlaceholder(String(range.maxValue)) : null;
-    const exact = range.value !== undefined ? cleanNonPlaceholder(String(range.value)) : null;
+    const min = range.minValue != null ? cleanNonPlaceholder(String(range.minValue)) : null;
+    const max = range.maxValue != null ? cleanNonPlaceholder(String(range.maxValue)) : null;
+    const exact = range.value != null ? cleanNonPlaceholder(String(range.value)) : null;
     const unit = cleanNonPlaceholder(range.unitText);
 
     let amountPart = "";
@@ -272,7 +272,7 @@ function extractTextOrList(raw: unknown): string {
     if (typeof record.description === "string") {
       return extractTextOrList(record.description);
     }
-    if (record.monthsOfExperience !== undefined) {
+    if (record.monthsOfExperience != null) {
       const months = cleanNonPlaceholder(String(record.monthsOfExperience));
       return months ? `${months} months` : "";
     }
@@ -322,7 +322,7 @@ function buildMetadataLines(node: Record<string, unknown>): string[] {
     ...formatLocationValue(node.jobLocation),
     ...formatLocationValue(node.applicantLocationRequirements),
   ];
-  const jobLocationType = normalizeSingleLine(node.jobLocationType);
+  const jobLocationType = cleanNonPlaceholder(node.jobLocationType);
   if (jobLocationType) {
     locationParts.push(jobLocationType);
   }
@@ -529,9 +529,80 @@ function finalizeSuccess(
   };
 }
 
+function extractAdditionalHtmlContent(root: HTMLElement, existingText: string): string {
+  root.querySelectorAll(chromeSelector).forEach((el) => el.remove());
+  const container = pickContentContainer(root);
+  const htmlText = normalizeMultilineText(nodeToReadableText(container));
+  if (!htmlText) {
+    return "";
+  }
+
+  const existingNorm = normalizeForDedupe(
+    existingText
+      .split("\n")
+      .map((line) => line.replace(/^-\s+/, ""))
+      .join(" "),
+  );
+
+  const lines = htmlText.split("\n");
+  const isContentLine = new Array<boolean>(lines.length).fill(false);
+
+  // First pass: keep non-duplicate lines of substantial length.
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    const normLine = normalizeForDedupe(trimmed.replace(/^-\s+/, ""));
+    if (normLine.length >= 25 && !existingNorm.includes(normLine)) {
+      isContentLine[i] = true;
+    }
+  }
+
+  const isKept = [...isContentLine];
+
+  // Second pass: keep a single short non-duplicate heading directly above a kept content line.
+  for (let i = 0; i < lines.length; i += 1) {
+    if (isContentLine[i]) continue;
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    const normLine = normalizeForDedupe(trimmed.replace(/^-\s+/, ""));
+    if (normLine.length < 3 || normLine.length >= 25 || existingNorm.includes(normLine)) {
+      continue;
+    }
+    let nextNonEmpty = i + 1;
+    while (nextNonEmpty < lines.length && lines[nextNonEmpty].trim() === "") {
+      nextNonEmpty += 1;
+    }
+    if (nextNonEmpty < lines.length && isContentLine[nextNonEmpty]) {
+      isKept[i] = true;
+    }
+  }
+
+  const outputLines: string[] = [];
+  let pendingBlank = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i].trim() === "") {
+      if (outputLines.length > 0) {
+        pendingBlank = true;
+      }
+      continue;
+    }
+    if (isKept[i]) {
+      if (pendingBlank) {
+        outputLines.push("");
+        pendingBlank = false;
+      }
+      outputLines.push(lines[i]);
+    }
+  }
+
+  const merged = normalizeMultilineText(outputLines.join("\n"));
+  return merged.length >= minExtractedTextLength ? merged : "";
+}
+
 /**
  * Extracts structured job posting fields from HTML without logging raw fetched content.
- * Prefers Schema.org JobPosting JSON-LD before falling back to readable HTML extraction.
+ * Prefers Schema.org JobPosting JSON-LD before falling back to readable HTML extraction,
+ * and appends non-duplicate readable HTML sections (such as collapsed accordions) when present.
  */
 export function extractPostingFromHtml(html: string, finalUrl: string): PostingImportResult {
   const root = parseHtml(html);
@@ -543,10 +614,12 @@ export function extractPostingFromHtml(html: string, finalUrl: string): PostingI
   const jsonLdBody = jsonLdBodyParts.join("\n\n");
 
   if (jsonLd && jsonLdBody.length >= minExtractedTextLength) {
+    const additionalHtml = extractAdditionalHtmlContent(root, jsonLdBody);
+    const bodyWithHtml = additionalHtml ? `${jsonLdBody}\n\n${additionalHtml}` : jsonLdBody;
     const combined =
       jsonLd.metadataLines.length > 0
-        ? `${jsonLdBody}\n\n${jsonLd.metadataLines.join("\n")}`
-        : jsonLdBody;
+        ? `${bodyWithHtml}\n\n${jsonLd.metadataLines.join("\n")}`
+        : bodyWithHtml;
     return finalizeSuccess(
       finalUrl,
       jsonLd.companyName,

@@ -242,6 +242,53 @@ test("extractPostingFromHtml includes supplementary JSON-LD sections, omits dupl
   assert.doesNotMatch(result.originalText, /unavailable/i);
 });
 
+test("extractPostingFromHtml merges non-duplicate HTML body sections into JSON-LD output and ignores JSON null metadata", () => {
+  const html = `<!doctype html>
+  <html><head>
+    <script type="application/ld+json">
+      {
+        "@type": "JobPosting",
+        "title": "Senior Backend Engineer",
+        "hiringOrganization": { "name": "Northwind Example Oy" },
+        "description": "<p>Build reliable backend APIs for our fictional hiring platform serving teams across Europe.</p><p>Collaborate with product designers and QA engineers on accessible features.</p>",
+        "experienceRequirements": { "@type": "OccupationalExperienceRequirements", "monthsOfExperience": null },
+        "baseSalary": {
+          "@type": "MonetaryAmount",
+          "currency": "EUR",
+          "value": { "@type": "QuantitativeValue", "minValue": null, "maxValue": null, "value": null, "unitText": "MONTH" }
+        }
+      }
+    </script>
+  </head><body>
+    <main>
+      <p>Build reliable backend APIs for our fictional hiring platform serving teams across Europe.</p>
+      <button>Apply</button>
+      <div class="accordion-panel" aria-hidden="true">
+        <h2>Additional Information</h2>
+        <p>All employment decisions are made without regard to protected characteristics under applicable local law.</p>
+      </div>
+      <div class="accordion-panel" aria-hidden="true">
+        <h2>About the Company</h2>
+        <p>Northwind Example Oy builds fictional developer tools with a distributed engineering team focused on reliability and craft.</p>
+      </div>
+    </main>
+  </body></html>`;
+
+  const result = extractPostingFromHtml(html, "https://careers.example.test/roles/merge");
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+
+  assert.equal(result.method, "json_ld");
+  const dupMatches = result.originalText.match(/Build reliable backend APIs for our fictional hiring platform/g) ?? [];
+  assert.equal(dupMatches.length, 1);
+  assert.match(result.originalText, /Additional Information/);
+  assert.match(result.originalText, /All employment decisions are made without regard/);
+  assert.match(result.originalText, /About the Company/);
+  assert.match(result.originalText, /Northwind Example Oy builds fictional developer tools/);
+  assert.doesNotMatch(result.originalText, /\bnull\b/i);
+  assert.doesNotMatch(result.originalText, /^Apply$/m);
+});
+
 test("extractPostingFromHtml does not duplicate JSON-LD supplementary text already in description", () => {
   const html = `<!doctype html>
   <html><head>
