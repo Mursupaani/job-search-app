@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "node-html-parser": "9.0.23",
     "pg": "8.23.1",
     "unpdf": "3.1.0"
   },

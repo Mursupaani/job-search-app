@@ -13,7 +13,14 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { createPosting, getPosting, listPostings, reassessStalePostings, updatePosting } from "./api.ts";
+import {
+  createPosting,
+  getPosting,
+  importPostingFromUrl,
+  listPostings,
+  reassessStalePostings,
+  updatePosting,
+} from "./api.ts";
 import { PostingAssessmentPanel } from "./PostingAssessmentPanel.tsx";
 import { AlertBanner } from "./components/ui/AlertBanner.tsx";
 import { Badge } from "./components/ui/Badge.tsx";
@@ -60,6 +67,10 @@ export function PostingsWorkspace({
   const [fieldErrors, setFieldErrors] = useState<PostingFieldErrors>({});
   const [saving, setSaving] = useState(false);
   const [saveErrorMessage, setSaveErrorMessage] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState("");
+  const [importWarning, setImportWarning] = useState("");
+  const [importNotice, setImportNotice] = useState("");
 
   const [postings, setPostings] = useState<SavedPosting[]>([]);
   const [viewFilter, setViewFilter] = useState<PostingViewFilter>("all");
@@ -198,14 +209,75 @@ export function PostingsWorkspace({
   function openAddDrawer() {
     setFieldErrors({});
     setSaveErrorMessage("");
+    setImportError("");
+    setImportWarning("");
+    setImportNotice("");
     setDrawerOpen(true);
   }
 
   function closeAddDrawer() {
-    if (saving) return;
+    if (saving || importing) return;
     setDrawerOpen(false);
     setFieldErrors({});
     setSaveErrorMessage("");
+    setImportError("");
+    setImportWarning("");
+    setImportNotice("");
+  }
+
+  async function handleFetchFromUrl() {
+    const trimmedUrl = sourceUrl.trim();
+    if (trimmedUrl === "" || importing || saving || busy) return;
+
+    setFieldErrors((current) => ({ ...current, sourceUrl: undefined }));
+    setSaveErrorMessage("");
+    setImportError("");
+    setImportWarning("");
+    setImportNotice("");
+    setImporting(true);
+
+    try {
+      const result = await importPostingFromUrl(trimmedUrl);
+      if (!mountedRef.current) return;
+      if (result.status === "unauthenticated") {
+        onSessionExpired();
+        return;
+      }
+      if (result.status === "import-error") {
+        setImportError(`${result.message} ${result.fallbackHint}`);
+        return;
+      }
+
+      const { draft } = result;
+      setSourceUrl(draft.sourceUrl);
+      if (draft.positionTitle !== null) {
+        setPositionTitle(draft.positionTitle);
+      }
+      if (draft.companyName !== null) {
+        setCompanyName(draft.companyName);
+      }
+      setOriginalText(draft.originalText);
+      setFieldErrors({});
+
+      if (draft.partialWarning) {
+        setImportWarning(draft.partialWarning);
+      } else {
+        setImportNotice(
+          draft.method === "json_ld"
+            ? "Imported structured job details. Review below before saving."
+            : "Imported readable page text. Review below before saving.",
+        );
+      }
+    } catch {
+      if (!mountedRef.current) return;
+      setImportError(
+        "Could not fetch posting details from this URL. Paste the job posting text directly below or use the employer's direct career-page link.",
+      );
+    } finally {
+      if (mountedRef.current) {
+        setImporting(false);
+      }
+    }
   }
 
   function handleCloseDetail() {
@@ -329,6 +401,9 @@ export function PostingsWorkspace({
       setSourceUrl("");
       setFieldErrors({});
       setSaveErrorMessage("");
+      setImportError("");
+      setImportWarning("");
+      setImportNotice("");
       setDrawerOpen(false);
       setPostings((current) => [
         result.posting,
@@ -943,7 +1018,7 @@ export function PostingsWorkspace({
       <Drawer
         open={drawerOpen}
         title="Add job posting"
-        subtitle="Paste the full posting text verbatim and optionally include a position title, company name, and source link."
+        subtitle="Paste an HTTPS posting link to prefill details, or paste the full posting text directly."
         onClose={closeAddDrawer}
         footer={
           <>
@@ -951,7 +1026,7 @@ export function PostingsWorkspace({
               {draftStats.words} {draftStats.words === 1 ? "word" : "words"} · {draftStats.chars} chars
             </span>
             <div className="flex items-center gap-2">
-              <Button variant="secondary" disabled={saving} onClick={closeAddDrawer}>
+              <Button variant="secondary" disabled={saving || importing} onClick={closeAddDrawer}>
                 Cancel
               </Button>
               <Button
@@ -959,9 +1034,9 @@ export function PostingsWorkspace({
                 form="add-posting-form"
                 variant="primary"
                 loading={saving}
-                disabled={busy}
+                disabled={busy || importing}
               >
-                {saving ? "Saving…" : "Save posting"}
+                {saving ? "Saving…" : "Save & assess"}
               </Button>
             </div>
           </>
@@ -976,6 +1051,54 @@ export function PostingsWorkspace({
           {saveErrorMessage !== "" && (
             <AlertBanner variant="error">{saveErrorMessage}</AlertBanner>
           )}
+          {importError !== "" && (
+            <AlertBanner variant="error">{importError}</AlertBanner>
+          )}
+          {importWarning !== "" && (
+            <AlertBanner variant="warning">{importWarning}</AlertBanner>
+          )}
+          {importNotice !== "" && (
+            <AlertBanner variant="success">{importNotice}</AlertBanner>
+          )}
+
+          <Field
+            htmlFor="posting-source-url"
+            label="Source URL (optional)"
+            hint="Paste a public HTTPS career-page link to prefill, or leave blank and paste text below."
+            error={fieldErrors.sourceUrl}
+            errorId="posting-source-url-error"
+          >
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                id="posting-source-url"
+                name="sourceUrl"
+                type="url"
+                inputMode="url"
+                placeholder="https://careers.example.test/roles/1"
+                value={sourceUrl}
+                aria-invalid={fieldErrors.sourceUrl ? "true" : undefined}
+                aria-describedby={fieldErrors.sourceUrl ? "posting-source-url-error" : undefined}
+                onChange={(event) => {
+                  setSourceUrl(event.target.value);
+                  if (fieldErrors.sourceUrl) {
+                    setFieldErrors((current) => ({ ...current, sourceUrl: undefined }));
+                  }
+                  if (importError) setImportError("");
+                }}
+                className={inputClassName(Boolean(fieldErrors.sourceUrl), "flex-1")}
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                loading={importing}
+                disabled={busy || saving || importing || sourceUrl.trim() === ""}
+                onClick={() => void handleFetchFromUrl()}
+                className="shrink-0"
+              >
+                {importing ? "Fetching…" : "Fetch details"}
+              </Button>
+            </div>
+          </Field>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <Field
@@ -1055,32 +1178,6 @@ export function PostingsWorkspace({
               }}
               className={inputClassName(Boolean(fieldErrors.originalText), "resize-y min-h-[14rem]")}
               required
-            />
-          </Field>
-
-          <Field
-            htmlFor="posting-source-url"
-            label="Source URL (optional)"
-            hint="Only http:// and https:// URLs are made clickable."
-            error={fieldErrors.sourceUrl}
-            errorId="posting-source-url-error"
-          >
-            <input
-              id="posting-source-url"
-              name="sourceUrl"
-              type="url"
-              inputMode="url"
-              placeholder="https://jobs.example.test/roles/1"
-              value={sourceUrl}
-              aria-invalid={fieldErrors.sourceUrl ? "true" : undefined}
-              aria-describedby={fieldErrors.sourceUrl ? "posting-source-url-error" : undefined}
-              onChange={(event) => {
-                setSourceUrl(event.target.value);
-                if (fieldErrors.sourceUrl) {
-                  setFieldErrors((current) => ({ ...current, sourceUrl: undefined }));
-                }
-              }}
-              className={inputClassName(Boolean(fieldErrors.sourceUrl))}
             />
           </Field>
         </form>

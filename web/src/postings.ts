@@ -520,3 +520,30 @@ export function isSavedPosting(value: unknown): value is SavedPosting {
     !Number.isNaN(Date.parse(record.createdAt))
   );
 }
+
+export type PostingImportMethod = "json_ld" | "html_fallback";
+
+export interface ImportedPostingDraft {
+  sourceUrl: string;
+  companyName: string | null;
+  positionTitle: string | null;
+  originalText: string;
+  method: PostingImportMethod;
+  partialWarning: string | null;
+}
+
+/** Runtime type guard for prefill payloads returned by POST /api/postings/import-url. */
+export function isImportedPostingDraft(value: unknown): value is ImportedPostingDraft {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.sourceUrl === "string" &&
+    (record.companyName === null || typeof record.companyName === "string") &&
+    (record.positionTitle === null || typeof record.positionTitle === "string") &&
+    typeof record.originalText === "string" &&
+    (record.method === "json_ld" || record.method === "html_fallback") &&
+    (record.partialWarning === null || typeof record.partialWarning === "string")
+  );
+}

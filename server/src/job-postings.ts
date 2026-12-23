@@ -13,6 +13,7 @@ import {
   type AssessmentCriterionView,
   type PostingAssessmentView,
 } from "./posting-assessments.ts";
+import { importPostingFromUrl } from "./posting-url-import.ts";
 
 const maxPostingMetadataLength = 200;
 const singleLineControlPattern = /[\u0000-\u001F\u007F]/;
@@ -1035,6 +1036,66 @@ export async function handleReassessStalePostings(
     wakeSharedBackgroundWorker();
   }
   sendJson(response, 202, { queuedJobIds: session.result, count: session.result.length });
+}
+
+/** Handles POST /api/postings/import-url — fetches and parses a posting link for form prefill with no DB writes. */
+export async function handlePostingImportUrl(
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
+  try {
+    if (request.method !== "POST") {
+      sendJson(response, 405, { error: "Use POST" }, { Allow: "POST" });
+      return;
+    }
+    const body = await readMutationJsonBody(request, response);
+    if (body === undefined) return;
+
+    const session = await runWithSession(request, async () => true);
+    if (!session.authenticated) {
+      sendJson(response, 401, { error: "Sign in first" });
+      return;
+    }
+
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      sendJson(response, 400, { error: "Expected a JSON object" });
+      return;
+    }
+    const rawUrl = (body as Record<string, unknown>).url;
+    if (typeof rawUrl !== "string" || rawUrl.trim() === "") {
+      sendJson(response, 422, {
+        code: "invalid_url",
+        error: "Please enter a valid HTTPS posting URL.",
+        fallbackHint:
+          "Paste the job posting text directly below or use the employer's direct career-page link.",
+      });
+      return;
+    }
+
+    const result = await importPostingFromUrl(rawUrl);
+    if (!result.ok) {
+      sendJson(response, 422, {
+        code: result.code,
+        error: result.error,
+        fallbackHint: result.fallbackHint,
+      });
+      return;
+    }
+
+    sendJson(response, 200, {
+      sourceUrl: result.sourceUrl,
+      companyName: result.companyName,
+      positionTitle: result.positionTitle,
+      originalText: result.originalText,
+      method: result.method,
+      partialWarning: result.partialWarning,
+    });
+  } catch (error) {
+    logServerError("POST /api/postings/import-url", 500, error);
+    if (!response.destroyed && !response.headersSent) {
+      sendJson(response, 500, { error: "Could not import posting URL" });
+    }
+  }
 }
 
 /** Handles authenticated listing (`GET /api/postings`) and creation (`POST /api/postings`). */

@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createPosting, getPosting, listPostings, signIn, updatePosting } from "../src/api.ts";
+import {
+  createPosting,
+  getPosting,
+  importPostingFromUrl,
+  listPostings,
+  signIn,
+  updatePosting,
+} from "../src/api.ts";
 import {
   computePostingViewCounts,
   countPostingStats,
@@ -14,6 +21,7 @@ import {
   formatRelativePostingDate,
   formatScoreSummary,
   formatSourceHostname,
+  isImportedPostingDraft,
   isSavedPosting,
   maxPostingMetadataLength,
   parseSafeSourceUrl,
@@ -48,6 +56,86 @@ test("parseSafeSourceUrl accepts http/https URLs and rejects unsafe schemes, con
   ]) {
     assert.equal(parseSafeSourceUrl(unsafe), null, `expected null for ${String(unsafe)}`);
   }
+});
+
+test("isImportedPostingDraft validates import-url response payloads", () => {
+  assert.equal(
+    isImportedPostingDraft({
+      sourceUrl: "https://careers.example.test/roles/1",
+      companyName: "Northwind Example Oy",
+      positionTitle: "Backend Engineer",
+      originalText: "Role description text",
+      method: "json_ld",
+      partialWarning: null,
+    }),
+    true,
+  );
+  assert.equal(
+    isImportedPostingDraft({
+      sourceUrl: "https://careers.example.test/roles/1",
+      companyName: null,
+      positionTitle: null,
+      originalText: "Short excerpt",
+      method: "html_fallback",
+      partialWarning: "Short excerpt warning",
+    }),
+    true,
+  );
+  assert.equal(
+    isImportedPostingDraft({
+      sourceUrl: "https://careers.example.test/roles/1",
+      companyName: null,
+      positionTitle: null,
+      originalText: "Text",
+      method: "unknown",
+      partialWarning: null,
+    }),
+    false,
+  );
+});
+
+test("importPostingFromUrl handles 200 ok, 422 fallback error, and 401 unauthenticated", async () => {
+  const okResult = await importPostingFromUrl(
+    "https://careers.example.test/roles/1",
+    async () =>
+      new Response(
+        JSON.stringify({
+          sourceUrl: "https://careers.example.test/roles/1",
+          companyName: "Northwind Example Oy",
+          positionTitle: "Backend Engineer",
+          originalText: "Role details here.",
+          method: "json_ld",
+          partialWarning: null,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+  );
+  assert.equal(okResult.status, "ok");
+
+  const errorResult = await importPostingFromUrl(
+    "https://www.linkedin.com/jobs/view/123",
+    async () =>
+      new Response(
+        JSON.stringify({
+          code: "unsupported_host",
+          error: "This site cannot be imported automatically.",
+          fallbackHint: "Paste the posting text directly.",
+        }),
+        { status: 422, headers: { "Content-Type": "application/json" } },
+      ),
+  );
+  assert.deepEqual(errorResult, {
+    status: "import-error",
+    code: "unsupported_host",
+    message: "This site cannot be imported automatically.",
+    fallbackHint: "Paste the posting text directly.",
+  });
+
+  const unauthResult = await importPostingFromUrl(
+    "https://careers.example.test/roles/1",
+    async () => new Response(JSON.stringify({ error: "Sign in first" }), { status: 401 }),
+  );
+  assert.deepEqual(unauthResult, { status: "unauthenticated" });
 });
 
 test("validatePostingDraft preserves verbatim text, trims optional http/https URLs and metadata, and rejects invalid drafts", () => {

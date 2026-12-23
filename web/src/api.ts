@@ -1,6 +1,8 @@
 import {
+  isImportedPostingDraft,
   isSavedPosting,
   type BackgroundJobView,
+  type ImportedPostingDraft,
   type PostingViewCounts,
   type PostingViewFilter,
   type SavedPosting,
@@ -31,6 +33,11 @@ export type ListPostingsResult =
 export type GetPostingResult =
   | { status: "ok"; posting: SavedPosting }
   | { status: "not-found" }
+  | { status: "unauthenticated" };
+
+export type ImportPostingUrlResult =
+  | { status: "ok"; draft: ImportedPostingDraft }
+  | { status: "import-error"; code: string; message: string; fallbackHint: string }
   | { status: "unauthenticated" };
 
 export async function readErrorMessage(response: Response, fallback: string): Promise<string> {
@@ -114,6 +121,55 @@ export async function signOut(): Promise<void> {
   if (response.status !== 204) {
     throw new Error(`Unexpected sign-out status: ${response.status}`);
   }
+}
+
+/** Fetches and parses a public HTTPS job posting URL for form prefill without saving to the database. */
+export async function importPostingFromUrl(
+  url: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<ImportPostingUrlResult> {
+  const response = await fetchFn("/api/postings/import-url", {
+    method: "POST",
+    mode: "same-origin",
+    redirect: "error",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url }),
+  });
+  if (response.status === 401) {
+    return { status: "unauthenticated" };
+  }
+  if (response.status === 422 || response.status === 400) {
+    let code = "import_failed";
+    let message = "Could not import job posting details from this URL.";
+    let fallbackHint =
+      "Paste the job posting text directly below or use the employer's direct career-page link.";
+    try {
+      const data: unknown = await response.json();
+      if (typeof data === "object" && data !== null) {
+        const record = data as Record<string, unknown>;
+        if (typeof record.code === "string" && record.code.trim() !== "") {
+          code = record.code;
+        }
+        if (typeof record.error === "string" && record.error.trim() !== "") {
+          message = record.error;
+        }
+        if (typeof record.fallbackHint === "string" && record.fallbackHint.trim() !== "") {
+          fallbackHint = record.fallbackHint;
+        }
+      }
+    } catch {
+      // Fall back to default error messaging.
+    }
+    return { status: "import-error", code, message, fallbackHint };
+  }
+  if (response.status !== 200) {
+    throw new Error(`Unexpected import posting status: ${response.status}`);
+  }
+  const data: unknown = await response.json();
+  if (!isImportedPostingDraft(data)) {
+    throw new Error("Unexpected import posting response");
+  }
+  return { status: "ok", draft: data };
 }
 
 /** Saves a pasted job posting and optional source URL, company name, and position title for the signed-in account. */
