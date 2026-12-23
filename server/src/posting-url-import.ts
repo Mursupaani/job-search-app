@@ -65,8 +65,17 @@ const blockTags = new Set([
 
 const doubleBreakTags = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "section"]);
 
-const chromeSelector =
-  "script, style, noscript, template, svg, iframe, nav, header, footer, aside, [aria-hidden='true']";
+const chromeSelector = "script, style, noscript, template, svg, iframe, nav, header, footer, aside";
+
+const placeholderValues = new Set(["unavailable", "n/a", "na", "none", "not specified", "unknown"]);
+
+function cleanNonPlaceholder(raw: unknown): string | null {
+  const cleaned = normalizeSingleLine(raw);
+  if (!cleaned || placeholderValues.has(cleaned.toLowerCase())) {
+    return null;
+  }
+  return cleaned;
+}
 
 function normalizeSingleLine(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
@@ -186,9 +195,9 @@ function formatLocationValue(value: unknown): string[] {
   if (typeof address === "object" && address !== null && !Array.isArray(address)) {
     const addr = address as Record<string, unknown>;
     const parts = [
-      normalizeSingleLine(addr.addressLocality),
-      normalizeSingleLine(addr.addressRegion),
-      normalizeSingleLine(addr.addressCountry),
+      cleanNonPlaceholder(addr.addressLocality),
+      cleanNonPlaceholder(addr.addressRegion),
+      cleanNonPlaceholder(addr.addressCountry),
     ].filter((part): part is string => part !== null);
     if (parts.length > 0) {
       return [parts.join(", ")];
@@ -200,43 +209,102 @@ function formatLocationValue(value: unknown): string[] {
 
 function formatSalaryValue(raw: unknown): string | null {
   if (typeof raw === "string") {
-    return normalizeSingleLine(raw);
+    return cleanNonPlaceholder(raw);
   }
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return null;
   }
   const record = raw as Record<string, unknown>;
-  const currency = normalizeSingleLine(record.currency) ?? "";
+  const currency = cleanNonPlaceholder(record.currency) ?? "";
   const val = record.value;
   if (typeof val === "number" || typeof val === "string") {
-    const amount = normalizeSingleLine(String(val));
+    const amount = cleanNonPlaceholder(String(val));
     if (!amount) return null;
     return [amount, currency].filter(Boolean).join(" ");
   }
   if (typeof val === "object" && val !== null && !Array.isArray(val)) {
     const range = val as Record<string, unknown>;
-    const min = range.minValue;
-    const max = range.maxValue;
-    const exact = range.value;
-    const unit = normalizeSingleLine(range.unitText);
+    const min = range.minValue !== undefined ? cleanNonPlaceholder(String(range.minValue)) : null;
+    const max = range.maxValue !== undefined ? cleanNonPlaceholder(String(range.maxValue)) : null;
+    const exact = range.value !== undefined ? cleanNonPlaceholder(String(range.value)) : null;
+    const unit = cleanNonPlaceholder(range.unitText);
 
     let amountPart = "";
-    if (min !== undefined && max !== undefined) {
-      amountPart = `${String(min)}–${String(max)}`;
-    } else if (min !== undefined) {
-      amountPart = `from ${String(min)}`;
-    } else if (max !== undefined) {
-      amountPart = `up to ${String(max)}`;
-    } else if (exact !== undefined) {
-      amountPart = String(exact);
+    if (min !== null && max !== null) {
+      amountPart = `${min}–${max}`;
+    } else if (min !== null) {
+      amountPart = `from ${min}`;
+    } else if (max !== null) {
+      amountPart = `up to ${max}`;
+    } else if (exact !== null) {
+      amountPart = exact;
     }
 
-    const cleanedAmount = normalizeSingleLine(amountPart);
-    if (!cleanedAmount) return null;
-    const base = [cleanedAmount, currency].filter(Boolean).join(" ");
+    if (!amountPart) return null;
+    const base = [amountPart, currency].filter(Boolean).join(" ");
     return unit ? `${base} / ${unit}` : base;
   }
   return null;
+}
+
+function normalizeForDedupe(text: string): string {
+  return text.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+function extractTextOrList(raw: unknown): string {
+  if (typeof raw === "string") {
+    return raw.includes("<") ? htmlFragmentToText(raw) : normalizeMultilineText(raw);
+  }
+  if (Array.isArray(raw)) {
+    const parts = raw
+      .map((item) => extractTextOrList(item))
+      .filter((item) => item.length > 0);
+    return parts.join(", ");
+  }
+  if (typeof raw === "object" && raw !== null) {
+    const record = raw as Record<string, unknown>;
+    if (typeof record.name === "string") {
+      return cleanNonPlaceholder(record.name) ?? "";
+    }
+    if (typeof record.credentialCategory === "string") {
+      return cleanNonPlaceholder(record.credentialCategory) ?? "";
+    }
+    if (typeof record.description === "string") {
+      return extractTextOrList(record.description);
+    }
+    if (record.monthsOfExperience !== undefined) {
+      const months = cleanNonPlaceholder(String(record.monthsOfExperience));
+      return months ? `${months} months` : "";
+    }
+  }
+  return "";
+}
+
+function buildSupplementarySections(
+  node: Record<string, unknown>,
+  descriptionText: string,
+): string[] {
+  const sections: string[] = [];
+  const descriptionNorm = normalizeForDedupe(descriptionText);
+
+  const pushSection = (label: string, raw: unknown, inline: boolean) => {
+    const text = extractTextOrList(raw).trim();
+    if (!text) return;
+    const textNorm = normalizeForDedupe(text);
+    if (!textNorm || (descriptionNorm.length > 0 && descriptionNorm.includes(textNorm))) {
+      return;
+    }
+    sections.push(inline ? `${label}: ${text}` : `${label}:\n${text}`);
+  };
+
+  pushSection("Qualifications", node.qualifications, false);
+  pushSection("Responsibilities", node.responsibilities, false);
+  pushSection("Skills", node.skills, true);
+  pushSection("Experience requirements", node.experienceRequirements, true);
+  pushSection("Education requirements", node.educationRequirements, true);
+  pushSection("Benefits", node.jobBenefits, false);
+
+  return sections;
 }
 
 function formatEmploymentType(raw: unknown): string | null {
@@ -296,6 +364,7 @@ function extractFromJsonLd(root: HTMLElement): {
   positionTitle: string | null;
   companyName: string | null;
   descriptionText: string;
+  supplementarySections: string[];
   metadataLines: string[];
 } | null {
   const scripts = root.querySelectorAll("script").filter(isJsonLdScript);
@@ -324,9 +393,10 @@ function extractFromJsonLd(root: HTMLElement): {
   const companyName = extractHiringOrgName(chosen.hiringOrganization);
   const descriptionText =
     typeof chosen.description === "string" ? htmlFragmentToText(chosen.description) : "";
+  const supplementarySections = buildSupplementarySections(chosen, descriptionText);
   const metadataLines = buildMetadataLines(chosen);
 
-  return { positionTitle, companyName, descriptionText, metadataLines };
+  return { positionTitle, companyName, descriptionText, supplementarySections, metadataLines };
 }
 
 function detectBotChallenge(rawHtml: string, visibleText: string): boolean {
@@ -467,11 +537,16 @@ export function extractPostingFromHtml(html: string, finalUrl: string): PostingI
   const root = parseHtml(html);
 
   const jsonLd = extractFromJsonLd(root);
-  if (jsonLd && jsonLd.descriptionText.length >= minExtractedTextLength) {
+  const jsonLdBodyParts = jsonLd
+    ? [jsonLd.descriptionText, ...jsonLd.supplementarySections].filter((part) => part.length > 0)
+    : [];
+  const jsonLdBody = jsonLdBodyParts.join("\n\n");
+
+  if (jsonLd && jsonLdBody.length >= minExtractedTextLength) {
     const combined =
       jsonLd.metadataLines.length > 0
-        ? `${jsonLd.descriptionText}\n\n${jsonLd.metadataLines.join("\n")}`
-        : jsonLd.descriptionText;
+        ? `${jsonLdBody}\n\n${jsonLd.metadataLines.join("\n")}`
+        : jsonLdBody;
     return finalizeSuccess(
       finalUrl,
       jsonLd.companyName,
@@ -485,9 +560,8 @@ export function extractPostingFromHtml(html: string, finalUrl: string): PostingI
   const fallbackCompany = jsonLd?.companyName ?? null;
   const fallbackMetaLines = jsonLd?.metadataLines ?? [];
 
-  const bodyRoot = parseHtml(html);
-  bodyRoot.querySelectorAll(chromeSelector).forEach((el) => el.remove());
-  const container = pickContentContainer(bodyRoot);
+  root.querySelectorAll(chromeSelector).forEach((el) => el.remove());
+  const container = pickContentContainer(root);
   const visibleText = normalizeMultilineText(nodeToReadableText(container));
 
   if (detectBotChallenge(html, visibleText)) {
@@ -499,7 +573,7 @@ export function extractPostingFromHtml(html: string, finalUrl: string): PostingI
     };
   }
 
-  if (detectLoginWall(bodyRoot, visibleText)) {
+  if (detectLoginWall(root, visibleText)) {
     return {
       ok: false,
       code: "login_wall",

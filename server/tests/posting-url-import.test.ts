@@ -201,6 +201,95 @@ test("extractPostingFromHtml truncates overly long descriptions with partialWarn
   assert.match(result.partialWarning ?? "", /truncated/i);
 });
 
+test("extractPostingFromHtml includes supplementary JSON-LD sections, omits duplicate text and unavailable salary", () => {
+  const html = `<!doctype html>
+  <html><head>
+    <script type="application/ld+json">
+      {
+        "@type": "JobPosting",
+        "title": "Junior Fullstack Developer",
+        "hiringOrganization": { "name": "Example Consulting Oy" },
+        "description": "<p>Start your career building real software with our fictional engineering team in Helsinki.</p><p>You will work across frontend and backend services and collaborate with product designers.</p>",
+        "qualifications": "<p><b>What you bring</b></p><ul><li>2+ years of work experience in fullstack development</li><li>Working skills in React.js or a similar frontend framework</li></ul>",
+        "responsibilities": "Custom Software Engineering Team Lead/Consultant",
+        "skills": ["Software Engineering", "React.js"],
+        "experienceRequirements": { "@type": "OccupationalExperienceRequirements", "monthsOfExperience": "60-120" },
+        "educationRequirements": { "@type": "EducationalOccupationalCredential", "credentialCategory": "bachelor degree" },
+        "jobBenefits": "<p>Flexible hybrid work and comprehensive health coverage.</p>",
+        "baseSalary": {
+          "@type": "MonetaryAmount",
+          "currency": "unavailable",
+          "value": { "@type": "QuantitativeValue", "value": "unavailable", "unitText": "unavailable" }
+        }
+      }
+    </script>
+  </head><body></body></html>`;
+
+  const result = extractPostingFromHtml(html, "https://careers.example.test/roles/fullstack");
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+
+  assert.equal(result.method, "json_ld");
+  assert.match(result.originalText, /Qualifications:\nWhat you bring/);
+  assert.match(result.originalText, /- 2\+ years of work experience in fullstack development/);
+  assert.match(result.originalText, /- Working skills in React\.js or a similar frontend framework/);
+  assert.match(result.originalText, /Responsibilities:\nCustom Software Engineering Team Lead\/Consultant/);
+  assert.match(result.originalText, /Skills: Software Engineering, React\.js/);
+  assert.match(result.originalText, /Experience requirements: 60-120 months/);
+  assert.match(result.originalText, /Education requirements: bachelor degree/);
+  assert.match(result.originalText, /Benefits:\nFlexible hybrid work and comprehensive health coverage\./);
+  assert.doesNotMatch(result.originalText, /Base salary:/i);
+  assert.doesNotMatch(result.originalText, /unavailable/i);
+});
+
+test("extractPostingFromHtml does not duplicate JSON-LD supplementary text already in description", () => {
+  const html = `<!doctype html>
+  <html><head>
+    <script type="application/ld+json">
+      {
+        "@type": "JobPosting",
+        "title": "Backend Engineer",
+        "description": "<p>Build reliable backend APIs for our fictional platform across Europe.</p><p>Required skills include TypeScript and PostgreSQL with automated testing.</p>",
+        "qualifications": "<p>Required skills include TypeScript and PostgreSQL with automated testing.</p>"
+      }
+    </script>
+  </head><body></body></html>`;
+
+  const result = extractPostingFromHtml(html, "https://careers.example.test/roles/backend-dup");
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+
+  const matches = result.originalText.match(/Required skills include TypeScript and PostgreSQL/g) ?? [];
+  assert.equal(matches.length, 1);
+});
+
+test("extractPostingFromHtml HTML fallback preserves collapsed accordion panels marked aria-hidden", () => {
+  const html = `<!doctype html>
+  <html><body>
+    <main>
+      <h1>Software Developer</h1>
+      <section>
+        <p>Join our fictional product engineering team to build accessible web applications used every day.</p>
+      </section>
+      <div class="accordion-panel" aria-hidden="true">
+        <h2>Qualifications</h2>
+        <ul>
+          <li>Experience with TypeScript, React, and relational databases</li>
+          <li>Strong focus on clean testing and maintainable APIs</li>
+        </ul>
+      </div>
+    </main>
+  </body></html>`;
+
+  const result = extractPostingFromHtml(html, "https://careers.example.test/roles/accordion");
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+
+  assert.equal(result.method, "html_fallback");
+  assert.match(result.originalText, /Experience with TypeScript, React, and relational databases/);
+  assert.match(result.originalText, /Strong focus on clean testing and maintainable APIs/);
+});
+
 test("importPostingFromUrl returns fallbackHint on denylisted or invalid URLs", async () => {
   const result = await importPostingFromUrl("https://www.linkedin.com/jobs/view/123456");
   assert.equal(result.ok, false);
