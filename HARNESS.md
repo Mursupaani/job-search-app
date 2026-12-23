@@ -738,6 +738,8 @@ db/
 ├── tests/
 ├── test-compose.sh
 └── test-postgresql.sh
+scripts/
+└── dev.sh
 server/
 ├── src/
 ├── tests/
