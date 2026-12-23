@@ -16,6 +16,7 @@ import { handleHealth, startHttpsServer } from "./http-server.ts";
 import { logServerError } from "./http-response.ts";
 import {
   handlePostingById,
+  handlePostingImportUrl,
   handlePostingMarkApplied,
   handlePostingPass,
   handlePostingReassess,
@@ -56,6 +57,10 @@ export function handleAppRequest(
   }
   if (path === "/api/postings/reassess-stale") {
     void handleReassessStalePostings(request, response);
+    return;
+  }
+  if (path === "/api/postings/import-url") {
+    void handlePostingImportUrl(request, response);
     return;
   }
 

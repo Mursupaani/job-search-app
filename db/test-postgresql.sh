@@ -137,7 +137,7 @@ if [[ "$mode" == --app-check ]]; then
                 exit 1
             fi
         done
-        for required_path in src/ai-crypto.ts src/ai-gateway.ts src/ai-limits.ts src/ai-redaction.ts src/ai-routes.ts src/app-server.ts src/assessment-schemas.ts src/background-worker.ts src/career-profile.ts src/cv-files.ts src/db.ts src/ecb-rates.ts src/gemini-client.ts src/http-request.ts src/jobs-routes.ts src/matching-scoring.ts src/matching.ts src/pdf-extract.ts src/posting-assessments.ts src/safe-url-fetch.ts web-dist/index.html; do
+        for required_path in src/ai-crypto.ts src/ai-gateway.ts src/ai-limits.ts src/ai-redaction.ts src/ai-routes.ts src/app-server.ts src/assessment-schemas.ts src/background-worker.ts src/career-profile.ts src/cv-files.ts src/db.ts src/ecb-rates.ts src/gemini-client.ts src/http-request.ts src/jobs-routes.ts src/matching-scoring.ts src/matching.ts src/pdf-extract.ts src/posting-assessments.ts src/posting-url-import.ts src/safe-url-fetch.ts web-dist/index.html; do
             if test ! -e "$required_path"; then
                 echo "Required product path missing from the app image: $required_path" >&2
                 exit 1
@@ -155,7 +155,7 @@ if [[ "$mode" == --app-check ]]; then
         --env AI_KEY_ENCRYPTION_KEY="$app_enc_key" \
         --env NODE_EXTRA_CA_CERTS=/tmp/app-cert.pem \
         "$test_image" \
-        node --test --test-concurrency=1 tests/ai-api.test.ts tests/ai-crypto.test.ts tests/ai-gateway.test.ts tests/ai-limits.test.ts tests/ai-redaction.test.ts tests/app-server.test.ts tests/background-worker.test.ts tests/career-profile.test.ts tests/cv-files.test.ts tests/db.test.ts tests/document-sandbox.test.ts tests/ecb-rates.test.ts tests/gemini-client.test.ts tests/http-response.test.ts tests/http-server.test.ts tests/job-postings.test.ts tests/matching-scoring.test.ts tests/matching.test.ts tests/pdf-extract.test.ts tests/posting-assessments.test.ts tests/safe-url-fetch.test.ts tests/web-app.test.ts
+        node --test --test-concurrency=1 tests/ai-api.test.ts tests/ai-crypto.test.ts tests/ai-gateway.test.ts tests/ai-limits.test.ts tests/ai-redaction.test.ts tests/app-server.test.ts tests/background-worker.test.ts tests/career-profile.test.ts tests/cv-files.test.ts tests/db.test.ts tests/document-sandbox.test.ts tests/ecb-rates.test.ts tests/gemini-client.test.ts tests/http-response.test.ts tests/http-server.test.ts tests/job-postings.test.ts tests/matching-scoring.test.ts tests/matching.test.ts tests/pdf-extract.test.ts tests/posting-assessments.test.ts tests/posting-url-import.test.ts tests/safe-url-fetch.test.ts tests/web-app.test.ts
     docker kill --signal=SIGTERM "$server_container" >/dev/null
     exit_code=$(docker wait "$server_container")
     docker rm "$server_container" >/dev/null
